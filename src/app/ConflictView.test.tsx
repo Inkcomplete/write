@@ -14,6 +14,9 @@ import { setProviders } from '../storage/providers';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import type { ProjectRef } from '../storage/types';
 import type { ProjectStore } from '../store/projectStore';
+import { useWorld } from './useWorld';
+import { cardTextPath } from '../project/paths';
+import { serializeCardFile } from '../world/cardFile';
 
 let store: ProjectStore;
 let pid: string;
@@ -630,5 +633,75 @@ describe('conflict screen for a note (Procrastinote)', () => {
     expect(await screen.findByText('These scenes and notes were changed on this device and on another. Nothing has been lost: choose which text to keep.')).toBeVisible();
     expect(within(screen.getByRole('article', { name: 'Low water' })).getByRole('button', { name: 'Keep both' })).toBeVisible();
     expect(within(screen.getByRole('article', { name: /^A note in Procrastinote/ })).queryByRole('button', { name: 'Keep both' })).toBeNull();
+  });
+});
+
+describe('conflict screen for cards of Rule the World', () => {
+  /** A card here with an edit from the other device recorded against it; the scene has no conflict. */
+  async function cardConflict() {
+    const board = await store.createBoard(pid, 'Creatures');
+    const id = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.\n\nThey sleep.', x: 80, y: 80 });
+    const { meta } = await store.readCard(pid, id);
+    const path = cardTextPath(id);
+    const remote = serializeCardFile({ ...meta, title: 'The Devourers', updated: '2026-03-02T12:00:00.000Z' }, 'They eat iron.\n\nThey sleep.');
+    await store.recordConflict(pid, path, remote, 'rev-1');
+    return { id, path, remote, board };
+  }
+
+  it('names it a card, shows its title as the detail that differs, and offers “Keep both”', async () => {
+    await cardConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Devourers' });
+    expect(screen.getByText('These cards were changed on this device and on another. Nothing has been lost: choose which text to keep.')).toBeVisible();
+    expect(within(card).getByText('They eat salt.')).toBeVisible();
+    expect(within(card).getByText('They eat iron.')).toBeVisible();
+    expect(within(card).queryByText(/^id:|title:/)).toBeNull();
+    const list = within(card).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Title: “Devourers” on this device, “The Devourers” on the other device.');
+    expect(within(list).queryByText(/Status|POV/)).toBeNull();
+    expect(within(card).getByText('“Keep this device” and “Keep other device” keep the version you do not choose as a card in the trash. “Keep both” adds the other device’s version as a new card beside it.')).toBeVisible();
+    expect(within(card).getByRole('button', { name: 'Keep both' })).toBeVisible();
+  });
+
+  it('“Keep other device” takes the other text, keeps this device’s as a card in the trash, and the open card shows the chosen text', async () => {
+    const { id, path, remote } = await cardConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Devourers' });
+    await act(() => useWorld.getState().openCard(id));
+    expect(useWorld.getState().card?.body).toBe('They eat salt.\n\nThey sleep.');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    expect(await screen.findByText('Kept the other device’s version of “Devourers”. This device’s version is kept in the trash as “Devourers (this device)”.')).toBeVisible();
+    expect((await store.db.files.get([pid, path]))!.text).toBe(remote);
+    await waitFor(() => expect(useWorld.getState().card).toMatchObject({ meta: { id, title: 'The Devourers' }, body: 'They eat iron.\n\nThey sleep.' }));
+    const kept = [...useWorld.getState().world.cards.values()].filter((c) => c.id !== id);
+    expect(kept.map((c) => [c.title, c.bin])).toEqual([['Devourers (this device)', 'trash']]);
+  });
+
+  it('“Keep both” says where the copy went', async () => {
+    await cardConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Devourers' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep both' }));
+    // The copy is the other device's text, titled from it (the store's addCardCopy).
+    expect(await screen.findByText('Added “The Devourers (other device)” beside the card.')).toBeVisible();
+    await waitFor(() => expect([...useWorld.getState().world.cards.values()].map((c) => c.title)).toContain('The Devourers (other device)'));
+  });
+
+  it('“Keep this device” names the copy in the trash by the other device’s title', async () => {
+    await cardConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Devourers' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep this device' }));
+    expect(await screen.findByText('Kept this device’s version of “Devourers”. The other device’s version is kept in the trash as “The Devourers (other device)”.')).toBeVisible();
+    await waitFor(() => expect([...useWorld.getState().world.cards.values()].map((c) => [c.title, c.bin])).toContainEqual(['The Devourers (other device)', 'trash']));
+  });
+
+  it('a card changed while looking: “This card changed while you were looking. Check it again.”', async () => {
+    const { id } = await cardConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Devourers' });
+    await store.writeCard(pid, (await store.readCard(pid, id)).meta, 'Changed meanwhile.');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep this device' }));
+    expect(await screen.findByText('This card changed while you were looking. Check it again.')).toBeVisible();
   });
 });

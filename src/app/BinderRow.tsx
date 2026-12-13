@@ -80,7 +80,18 @@ export interface Place {
 }
 
 /** A title in place of its link while renaming (binder rows and Sideworld rows): Enter keeps it, Escape does not, leaving keeps it. */
-export function RenameField({ initial, label, onDone }: { initial: string; label: string; onDone(title: string | null): void }) {
+export function RenameField({
+  initial,
+  label,
+  onDone,
+  selectAll = false,
+}: {
+  initial: string;
+  label: string;
+  onDone(title: string | null): void;
+  /** Select the whole name when it opens (a new board or area), so typing replaces it. */
+  selectAll?: boolean;
+}) {
   const done = useRef(false);
   const finish = (title: string | null) => {
     if (done.current) return;
@@ -92,6 +103,7 @@ export function RenameField({ initial, label, onDone }: { initial: string; label
       aria-label={label}
       defaultValue={initial}
       autoFocus
+      onFocus={selectAll ? (e) => e.currentTarget.select() : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();

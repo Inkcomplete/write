@@ -13,6 +13,8 @@ export const GLOBAL_FIELDS = [
   'assistant.fix',
   'assistant.continue',
   'assistant.notes',
+  'assistant.worldRules',
+  'assistant.worldAsk',
   'models.fast',
   'models.deep',
   'look.font',
@@ -22,6 +24,21 @@ export const GLOBAL_FIELDS = [
 ] as const;
 export type GlobalField = (typeof GLOBAL_FIELDS)[number];
 const isLookField = (f: string) => f.startsWith('look.');
+/**
+ * Fields that came after per-field stamps: one a file has no stamp for was never changed there, so
+ * its stamp is the epoch (not the file's `updated`, which would let an older device's file switch
+ * it back).
+ */
+const LATER_FIELDS: ReadonlySet<string> = new Set(['assistant.worldRules', 'assistant.worldAsk']);
+const isLaterField = (f: string) => isLookField(f) || LATER_FIELDS.has(f);
+
+/**
+ * The world switches send the writer's cards to Claude, so privacy fails safe: in every clash or
+ * tie, off wins. The file stores each as `<name>Off: true | false` (absent: off), so that an older
+ * version, which keeps the fields it does not know and joins a clash of them by JSON text, also
+ * keeps off (`true` sorts above `false`). In memory they stay `'on' | 'off'`.
+ */
+const OFF_WINS: ReadonlySet<GlobalField> = new Set(['assistant.worldRules', 'assistant.worldAsk']);
 
 /**
  * Settings merge field by field (src/settings/settingsSync.ts): each global setting has its own
@@ -30,7 +47,15 @@ const isLookField = (f: string) => f.startsWith('look.');
  */
 export interface Settings {
   version: 1;
-  assistant: { fix: 'on' | 'ask' | 'off'; continue: 'on' | 'off'; notes: 'on' | 'off' };
+  assistant: {
+    fix: 'on' | 'ask' | 'off';
+    continue: 'on' | 'off';
+    notes: 'on' | 'off';
+    /** Rule the World: the Settled cards go with notes, questions, Continue and the whole-book check. */
+    worldRules: 'on' | 'off';
+    /** Rule the World: asking Claude about a card. */
+    worldAsk: 'on' | 'off';
+  };
   models: { fast: string; deep: string };
   /**
    * How the writing page looks (src/app/look.ts): only what was chosen, each a value this version
@@ -68,7 +93,7 @@ const stampsAt = (time: string) => Object.fromEntries(GLOBAL_FIELDS.map((f) => [
 export function defaultSettings(): Settings {
   return {
     version: 1,
-    assistant: { fix: 'off', continue: 'off', notes: 'off' },
+    assistant: { fix: 'off', continue: 'off', notes: 'off', worldRules: 'off', worldAsk: 'off' },
     models: { fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL },
     look: {},
     perBook: {},
@@ -125,7 +150,8 @@ function believed(s: Settings, now = Date.now()): Settings {
 
 const KNOWN = {
   top: ['version', 'assistant', 'models', 'look', 'perBook', 'stamps', 'updated'],
-  assistant: ['fix', 'continue', 'notes'],
+  // `worldRules` and `worldAsk` were the file's names before they were released: read as nothing, never kept.
+  assistant: ['fix', 'continue', 'notes', 'worldRulesOff', 'worldAskOff', 'worldRules', 'worldAsk'],
   models: ['fast', 'deep'],
   stamps: [...GLOBAL_FIELDS] as string[],
   book: ['assistantOff', 'updated'],
@@ -188,6 +214,10 @@ function joinUnknown(a?: UnknownFields, b?: UnknownFields): UnknownFields | unde
   return out;
 }
 
+/** A world switch as the file stores it (OFF_WINS); nothing while it is off and was never changed. */
+const offField = (name: string, value: 'on' | 'off', stamp: string): Record<string, boolean> =>
+  value === 'off' && stamp === EPOCH ? {} : { [name]: value !== 'on' };
+
 /**
  * The settings as the file stores them: the known fields with the unknown ones back in place. The
  * look group and its stamps appear only once a look setting has been changed somewhere (F15).
@@ -200,10 +230,17 @@ export function settingsFile(s: Settings): Record<string, unknown> {
   const stamps = Object.fromEntries(
     Object.entries({ ...u.stamps, ...s.stamps }).filter(([f, stamp]) => !isLookField(f) || stamp !== EPOCH),
   );
+  const { worldRules, worldAsk, ...assistant } = s.assistant;
   return {
     ...u.top,
     version: 1,
-    assistant: { ...u.assistant, ...s.assistant },
+    assistant: {
+      ...u.assistant,
+      ...assistant,
+      // A switch never changed is left out (absent reads as off), so an older device's join takes another device's `on`.
+      ...offField('worldRulesOff', worldRules, s.stamps['assistant.worldRules']),
+      ...offField('worldAskOff', worldAsk, s.stamps['assistant.worldAsk']),
+    },
     models: { ...u.models, ...s.models },
     ...(Object.keys(look).length ? { look } : {}),
     perBook,
@@ -239,9 +276,9 @@ export function normaliseSettings(raw: unknown): Settings {
   const m = isObject(raw.models) ? raw.models : {};
   const fileStamp = isStamp(raw.updated) ? raw.updated : d.updated;
   const rawStamps = isObject(raw.stamps) ? raw.stamps : {};
-  // The look came after stamps: a look field without its own stamp was never changed.
+  // The look and the world switches came after stamps: such a field without its own stamp was never changed.
   const stamps = Object.fromEntries(
-    GLOBAL_FIELDS.map((f) => [f, isStamp(rawStamps[f]) ? rawStamps[f] : isLookField(f) ? EPOCH : fileStamp]),
+    GLOBAL_FIELDS.map((f) => [f, isStamp(rawStamps[f]) ? rawStamps[f] : isLaterField(f) ? EPOCH : fileStamp]),
   ) as Record<GlobalField, string>;
   const perBook: Settings['perBook'] = {};
   if (isObject(raw.perBook)) {
@@ -259,6 +296,8 @@ export function normaliseSettings(raw: unknown): Settings {
       fix: pick(a.fix, ['on', 'ask', 'off'], d.assistant.fix),
       continue: pick(a.continue, ['on', 'off'], d.assistant.continue),
       notes: pick(a.notes, ['on', 'off'], d.assistant.notes),
+      worldRules: a.worldRulesOff === false ? 'on' : 'off',
+      worldAsk: a.worldAskOff === false ? 'on' : 'off',
     },
     models: { fast: text(m.fast, d.models.fast), deep: text(m.deep, d.models.deep) },
     look: readLook(raw.look),
@@ -272,7 +311,8 @@ const normalise = normaliseSettings;
 /**
  * Two devices' settings, field by field: the newer stamp wins each global setting and each book's
  * switch. Equal stamps: a book's switch goes to off (the safe side for the writer's text); a global
- * setting goes by its value's text, so every device picks the same. A stamp more than a day ahead
+ * setting goes by its value's text, so every device picks the same, except a world switch, which
+ * goes to off. A stamp more than a day ahead
  * of this device's clock counts as now, so it pins nothing. Unknown fields of both are kept. The
  * result is the same either way round.
  */
@@ -286,7 +326,8 @@ export function mergeSettings(first: Settings, second: Settings): Settings {
   for (const f of GLOBAL_FIELDS) {
     const ta = time(a.stamps[f]);
     const tb = time(b.stamps[f]);
-    const takeB = tb > ta || (tb === ta && String(getField(b, f)) > String(getField(a, f)));
+    const tie = OFF_WINS.has(f) ? getField(b, f) === 'off' && getField(a, f) !== 'off' : String(getField(b, f)) > String(getField(a, f));
+    const takeB = tb > ta || (tb === ta && tie);
     if (takeB) {
       setField(out, f, getField(b, f));
       out.stamps[f] = b.stamps[f];
@@ -329,9 +370,11 @@ function merge(stored: Settings, patch: DeepPartial<Settings>): Settings {
     new Date(Math.min(Math.max(clock, stamp ? time(stamp) + 1 : 0), 8.64e15)).toISOString();
   const rawBooks: Record<string, unknown> = { ...base.perBook };
   for (const [id, v] of Object.entries(patch.perBook ?? {})) rawBooks[id] = { ...base.perBook[id], ...v };
+  const { worldRules, worldAsk, ...assistant } = { ...base.assistant, ...patch.assistant };
   const wanted = normalise({
     version: 1,
-    assistant: { ...base.assistant, ...patch.assistant },
+    // In the file's terms (OFF_WINS), as normalise reads them.
+    assistant: { ...assistant, worldRulesOff: worldRules !== 'on', worldAskOff: worldAsk !== 'on' },
     models: { ...base.models, ...patch.models },
     // A look value this version cannot show changes nothing (rather than clearing the field).
     look: { ...base.look, ...readLook(patch.look) },

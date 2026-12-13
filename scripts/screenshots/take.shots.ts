@@ -14,6 +14,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FakeClaude, TEST_KEY } from '../../e2e/helpers/fakeClaude';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SHOTS = `${ROOT}/docs/screenshots`;
@@ -43,6 +44,8 @@ interface Demo {
   other: string;
   scenes: Record<string, string>;
   entries: Record<string, string>;
+  boards: Record<string, string>;
+  cards: Record<string, string>;
 }
 
 test.use({
@@ -462,4 +465,93 @@ test('screenplay.png', async () => {
     await open('INT. FERRY TERMINAL - NIGHT');
     await expect(page.getByText('The last ferry left an hour ago.')).toBeVisible();
   });
+});
+
+// ---- Rule the World: the novel's world (demo.ts) ------------------------------------------------------
+
+/** Opens Rule the World on a board of the novel, in the given view. */
+async function world(board: string, view: 'Board' | 'Outline' = 'Board') {
+  await page.goto(`./#/p/${demo.novel}/world`);
+  await expect(page.getByRole('heading', { name: 'Rule the World world building', level: 2 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Boards' }).getByRole('button', { name: board, exact: true }).click();
+  const mode = page.getByRole('group', { name: 'View' }).getByRole('button', { name: view });
+  if ((await mode.getAttribute('aria-pressed')) !== 'true') await mode.click();
+  if (view === 'Board') await expect(page.getByRole('region', { name: `Board ${board}` })).toBeVisible();
+  else await expect(page.getByRole('region', { name: 'Outline' })).toBeVisible();
+}
+
+const worldCard = (title: string) => page.getByRole('button', { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.`) });
+
+test('world-board.png world-outline.png', async () => {
+  await world('Skerry Light');
+  await worldCard('The lamp oil').click();
+  await expect(page.getByRole('region', { name: 'Card' }).getByRole('textbox', { name: 'Title' })).toHaveValue('The lamp oil');
+  await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  await snap('world-board.png');
+  await site('world-board.jpg', async () => {
+    await world('Skerry Light');
+    await worldCard('The lamp oil').click();
+    await expect(page.getByRole('region', { name: 'Card' })).toBeVisible();
+    await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  });
+  await world('Skerry Light', 'Outline');
+  await snap('world-outline.png');
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Board' }).click();
+});
+
+test('world-import.png', async () => {
+  await world('Skerry Light');
+  await page.getByRole('button', { name: 'Import a document…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import a document' });
+  const bible = [
+    '# Skerry Light: notes',
+    '## The sea',
+    '### Tides',
+    'Twice a day; the landing is under water at high tide.',
+    '### Storms',
+    'The worst come in March.',
+    '## The village',
+    '### The chapel',
+    'Its bell is rung for a boat lost.',
+    '### The school',
+    'Eleven children, one teacher.',
+    '### The pub',
+    'The Anchor. The ferryman drinks alone.',
+    '## People',
+    '### Old Tobias',
+    'Kept the light before Marit’s father.',
+  ].join('\n\n');
+  await dialog.getByLabel('Document').setInputFiles({ name: 'Skerry Light notes.md', mimeType: 'text/markdown', buffer: Buffer.from(bible) });
+  await expect(dialog.getByRole('table', { name: 'What will be made' }).getByRole('row')).toHaveCount(4);
+  await dialog.getByRole('row', { name: /People/ }).getByRole('combobox', { name: 'Cards start as' }).selectOption('Settled');
+  await snap('world-import.png');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('world-ask.png', async () => {
+  // Claude is faked at the network level, with a made-up key: nothing leaves the machine.
+  const claude = new FakeClaude();
+  claude.streamText =
+    'Rule 1 says the light is never out, but the lamp oil comes only by the ferry, once a week in winter. If the boat is late in a storm, the light runs dry. Either the tower keeps a reserve, or Rule 1 can be broken.';
+  await claude.install(context);
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Claude API key', { exact: true }).fill(TEST_KEY);
+  await page.getByLabel('Passphrase', { exact: true }).fill('correct horse battery staple');
+  await page.getByLabel('Repeat passphrase', { exact: true }).fill('correct horse battery staple');
+  await page.getByRole('button', { name: 'Save key' }).click();
+  await expect(page.locator('.key-status')).toContainText('Key saved');
+  const ask = page.getByRole('radiogroup', { name: 'Questions about your world' });
+  await ask.getByLabel('On').click();
+  await expect(ask.getByLabel('On')).toBeChecked();
+  await world('Skerry Light');
+  await worldCard('The lamp oil').click();
+  const panel = page.getByRole('region', { name: 'Card' });
+  await panel.getByRole('region', { name: 'Ask Claude' }).getByRole('button', { name: 'What does this contradict?' }).click();
+  const answer = panel.getByRole('region', { name: 'Claude’s answer' });
+  await expect(answer).toContainText('Either the tower keeps a reserve');
+  const keep = panel.getByRole('button', { name: 'Keep as a card' });
+  await expect(keep).toBeVisible();
+  await keep.evaluate((b) => b.scrollIntoView({ block: 'end' }));
+  await snap('world-ask.png');
+  await context.unroute('https://api.anthropic.com/**');
 });

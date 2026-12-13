@@ -26,7 +26,7 @@ afterEach(() => {
 const header = async () => within(await screen.findByRole('banner'));
 
 describe('book header (step 6b)', () => {
-  it('holds All books, the title, the four tools, Settings and the save status; Export, Import and Storage are not in it', async () => {
+  it('holds All books, the title, the five tools, Settings and the save status; Export, Import and Storage are not in it', async () => {
     openApp(bookHref(pid));
     const top = await header();
     const views = top.getByRole('navigation', { name: 'Views' });
@@ -34,6 +34,7 @@ describe('book header (step 6b)', () => {
       'Write',
       'Make a Scene · corkboard',
       'Plotris · plot grid',
+      'Rule the World · world building',
       'Procrastinote · notes',
     ]);
     expect(within(views).getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');

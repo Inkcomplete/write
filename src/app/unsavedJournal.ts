@@ -1,4 +1,4 @@
-// A synchronous journal of unsaved scene and story bible text in localStorage.
+// A synchronous journal of unsaved scene, story bible and card text in localStorage.
 // An IndexedDB write can be cut off when the tab closes; this survives, and is
 // applied to the store at the next start (recoverUnsaved). If localStorage is
 // missing or throws (privacy mode, quota), every function here quietly does nothing.
@@ -7,6 +7,7 @@ import type { ProjectStore, WriteOptions } from '../store/projectStore';
 import { BIBLE_TYPES, SCENE_STATUSES } from '../project/types';
 import { whileBookFree } from './bookLock';
 import type { BibleMeta, SceneMeta } from '../project/types';
+import type { CardMeta } from '../world/types';
 import { countRecovered } from '../goals/counter';
 
 export const JOURNAL_PREFIX = 'inkcomplete:unsaved:';
@@ -21,14 +22,16 @@ export const BIBLE_JOURNAL_PREFIX = 'inkcomplete:unsaved-bible:';
  * older version looks for the scene's .md file, does not find it, and removes the record.
  */
 export const SCRIPT_JOURNAL_PREFIX = 'inkcomplete:unsaved-script:';
+/** Cards of Rule the World (`world/<id>.md`) have their own prefix too, for the same reason. */
+export const CARD_JOURNAL_PREFIX = 'inkcomplete:unsaved-card:';
 
 /**
  * Which kind of file a record holds: a scene (`manuscript/<id>.md`), a screenplay scene
- * (`manuscript/<id>.fountain`) or a story bible entry (`bible/<id>.md`).
+ * (`manuscript/<id>.fountain`), a story bible entry (`bible/<id>.md`) or a card's text (`world/<id>.md`).
  */
-export type DraftKind = 'scene' | 'script' | 'bible';
+export type DraftKind = 'scene' | 'script' | 'bible' | 'card';
 
-interface Entry<M = SceneMeta | BibleMeta> {
+interface Entry<M = SceneMeta | BibleMeta | CardMeta> {
   meta: M;
   body: string;
   /** ISO time of the edit (or of the last save that landed before it). */
@@ -57,7 +60,8 @@ const strongerKeep = (a: Keep, b: Keep): Keep => (a && a !== 'assistant' ? a : b
 
 const TAB = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const tokenOf = (seq: number) => `${TAB}:${seq}`;
-const prefixOf = (kind: DraftKind) => (kind === 'bible' ? BIBLE_JOURNAL_PREFIX : kind === 'script' ? SCRIPT_JOURNAL_PREFIX : JOURNAL_PREFIX);
+const prefixOf = (kind: DraftKind) =>
+  kind === 'bible' ? BIBLE_JOURNAL_PREFIX : kind === 'script' ? SCRIPT_JOURNAL_PREFIX : kind === 'card' ? CARD_JOURNAL_PREFIX : JOURNAL_PREFIX;
 const keyOf = (projectId: string, id: string, kind: DraftKind = 'scene') => `${prefixOf(kind)}${projectId}/${id}`;
 
 function storage(): Storage | null {
@@ -83,6 +87,7 @@ const isString = (v: unknown): v is string => typeof v === 'string';
 
 function parseEntry(raw: string | null, id: string, kind: 'scene' | 'script'): Entry<SceneMeta> | null;
 function parseEntry(raw: string | null, id: string, kind: 'bible'): Entry<BibleMeta> | null;
+function parseEntry(raw: string | null, id: string, kind: 'card'): Entry<CardMeta> | null;
 function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | null;
 function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | null {
   if (raw === null) return null;
@@ -102,6 +107,10 @@ function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | nu
   if (!meta || typeof meta !== 'object') return null;
   const m = meta as Record<string, unknown>;
   const extraOk = m.extra === undefined || (typeof m.extra === 'object' && m.extra !== null);
+  if (kind === 'card') {
+    if (!(m.id === id && [m.title, m.updated].every(isString) && extraOk)) return null;
+    return { meta: meta as CardMeta, body, at, token, ...(duringWrite ? { duringWrite } : {}), ...keep };
+  }
   if (kind === 'bible') {
     const valid =
       m.id === id &&
@@ -186,13 +195,18 @@ export function journalScriptEdit(projectId: string, meta: SceneMeta, body: stri
   record('script', projectId, meta, body, seq, duringWrite, keep);
 }
 
+/** As journalEdit, for a card's text (Rule the World). */
+export function journalCardEdit(projectId: string, meta: CardMeta, body: string, seq: number, duringWrite = false, keep?: Keep): void {
+  record('card', projectId, meta, body, seq, duringWrite, keep);
+}
+
 /** As journalEdit, for a story bible entry. */
 export function journalBibleEdit(projectId: string, meta: BibleMeta, body: string, seq: number, duringWrite = false, keep?: Keep): void {
   record('bible', projectId, meta, body, seq, duringWrite, keep);
 }
 
-function record(kind: DraftKind, projectId: string, meta: SceneMeta | BibleMeta, body: string, seq: number, duringWrite: boolean, keep: Keep): void {
-  const entry: Entry = { meta: kind === 'bible' ? meta : mirrorMarks(meta as SceneMeta), body, at: new Date().toISOString(), token: tokenOf(seq) };
+function record(kind: DraftKind, projectId: string, meta: SceneMeta | BibleMeta | CardMeta, body: string, seq: number, duringWrite: boolean, keep: Keep): void {
+  const entry: Entry = { meta: kind === 'bible' || kind === 'card' ? meta : mirrorMarks(meta as SceneMeta), body, at: new Date().toISOString(), token: tokenOf(seq) };
   if (duringWrite) entry.duringWrite = true;
   const key = keyOf(projectId, meta.id, kind);
   // A reason to keep stays with the record until it is recovered or its save lands: an earlier
@@ -221,9 +235,9 @@ export function journalSaved(projectId: string, id: string, seq: number, kind: D
   });
 }
 
-/** Whether the scene, screenplay scene or story bible entry (ids are unique) has journalled text not yet known to be stored. */
+/** Whether the scene, screenplay scene, story bible entry or card (ids are unique) has journalled text not yet known to be stored. */
 export function journalHas(projectId: string, id: string): boolean {
-  return attempt((s) => (['scene', 'script', 'bible'] as const).some((kind) => s.getItem(keyOf(projectId, id, kind)) !== null)) ?? false;
+  return attempt((s) => (['scene', 'script', 'bible', 'card'] as const).some((kind) => s.getItem(keyOf(projectId, id, kind)) !== null)) ?? false;
 }
 
 /** The scene's journalled text, if any (`kind` 'script' for a screenplay scene). */
@@ -235,6 +249,12 @@ export function journalEntry(projectId: string, sceneId: string, kind: 'scene' |
 /** The story bible entry's journalled text, if any. */
 export function bibleJournalEntry(projectId: string, id: string): { meta: BibleMeta; body: string; keep?: Keep } | null {
   const entry = parseEntry(attempt((s) => s.getItem(keyOf(projectId, id, 'bible'))), id, 'bible');
+  return entry && { meta: entry.meta, body: entry.body, ...(entry.keep ? { keep: entry.keep } : {}) };
+}
+
+/** The card's journalled text, if any. */
+export function cardJournalEntry(projectId: string, id: string): { meta: CardMeta; body: string; keep?: Keep } | null {
+  const entry = parseEntry(attempt((s) => s.getItem(keyOf(projectId, id, 'card'))), id, 'card');
   return entry && { meta: entry.meta, body: entry.body, ...(entry.keep ? { keep: entry.keep } : {}) };
 }
 
@@ -289,7 +309,7 @@ function journalKeys(): string[] {
       const found: string[] = [];
       for (let i = 0; i < s.length; i++) {
         const k = s.key(i);
-        if (k?.startsWith(JOURNAL_PREFIX) || k?.startsWith(BIBLE_JOURNAL_PREFIX) || k?.startsWith(SCRIPT_JOURNAL_PREFIX)) found.push(k);
+        if (k?.startsWith(JOURNAL_PREFIX) || k?.startsWith(BIBLE_JOURNAL_PREFIX) || k?.startsWith(SCRIPT_JOURNAL_PREFIX) || k?.startsWith(CARD_JOURNAL_PREFIX)) found.push(k);
       }
       return found;
     }) ?? []
@@ -298,7 +318,13 @@ function journalKeys(): string[] {
 
 /** The kind, book and id a journal key names; empty strings where the key is malformed. */
 function splitKey(key: string): { kind: DraftKind; projectId: string; id: string } {
-  const kind: DraftKind = key.startsWith(BIBLE_JOURNAL_PREFIX) ? 'bible' : key.startsWith(SCRIPT_JOURNAL_PREFIX) ? 'script' : 'scene';
+  const kind: DraftKind = key.startsWith(BIBLE_JOURNAL_PREFIX)
+    ? 'bible'
+    : key.startsWith(SCRIPT_JOURNAL_PREFIX)
+      ? 'script'
+      : key.startsWith(CARD_JOURNAL_PREFIX)
+        ? 'card'
+        : 'scene';
   const [projectId = '', id = ''] = key.slice(prefixOf(kind).length).split('/');
   return { kind, projectId, id };
 }
@@ -306,6 +332,7 @@ function splitKey(key: string): { kind: DraftKind; projectId: string; id: string
 const sceneCard = (m: SceneMeta) =>
   JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts, m.factsEdited, m.labels ?? [], m.done === true, m.page === 'note']);
 const bibleCard = (m: BibleMeta) => JSON.stringify([m.title, m.type, m.aliases]);
+const worldCard = (m: CardMeta) => JSON.stringify([m.title]);
 
 /** Applies one entry if it differs from, or is newer than, the stored scene or story bible entry. Resolves true if it changed. */
 async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> {
@@ -319,7 +346,26 @@ async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> 
     // or entry with a record until this has run.
     const wanted = (entry: Entry, stored: { meta: { updated: string }; body: string }, cardsDiffer: boolean) =>
       entry.body !== stored.body || cardsDiffer || Date.parse(entry.at) > Date.parse(stored.meta.updated);
-    if (kind === 'bible') {
+    if (kind === 'card') {
+      const entry = parseEntry(raw, id, 'card');
+      if (entry) {
+        let stored: { meta: CardMeta; body: string } | null = null;
+        try {
+          stored = await store.readCard(projectId, id);
+        } catch (e) {
+          if (!(e instanceof NotFoundError)) throw e;
+        }
+        if (stored === null) {
+          // Its text file is gone (deleted for good, here or elsewhere): the typed words are never
+          // dropped, they become a new Idea card on the first board.
+          await store.keepCardWords(projectId, entry.meta, entry.body);
+          changed = true;
+        } else if (wanted(entry, stored, worldCard(entry.meta) !== worldCard(stored.meta))) {
+          await store.writeCard(projectId, entry.meta, entry.body, { keep: entry.keep });
+          changed = true;
+        }
+      }
+    } else if (kind === 'bible') {
       const entry = parseEntry(raw, id, 'bible');
       if (entry) {
         const stored = await store.readBibleEntry(projectId, id);

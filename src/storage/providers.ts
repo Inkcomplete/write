@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { getStore } from '../app/store';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
-import { bookExt, inNoteFolder, inShareFolder } from '../project/paths';
+import { bookExt, inNoteFolder, inShareFolder, isCardTextPath } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import { DriveError, GDriveProvider, type DuplicateReport } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
@@ -145,7 +145,8 @@ export function dismissDuplicate(refId: string): void {
 /**
  * Drive holds two copies of a path and the one not used has other words: keep those words in the
  * trash of the book linked to that folder (a scene file only; project.json holds no writing; a file
- * in notes/ as a loose note, never in the trash; a share record is not writing either), then
+ * in notes/ as a loose note, never in the trash; a card's text as a card in the trash; a share
+ * record is not writing either, nor a placing or board file, which merge), then
  * tell the writer. Answers false while no book on this device is linked to the folder yet (it is
  * being opened), so the provider offers the copies again on its next look.
  */
@@ -163,6 +164,8 @@ async function keepDuplicate(report: DuplicateReport): Promise<boolean> {
     for (const text of report.differingTexts) {
       // A file in notes/ is never a scene: its other text becomes a loose note (preflight F5).
       if (inNoteFolder(report.path)) await store.keepAsLooseNote(projectId, text, report.path);
+      // A card's text (Rule the World) is kept as a card in the trash, never as a scene.
+      else if (isCardTextPath(report.path)) await store.keepCardCopy(projectId, report.path, text, 'duplicate in Google Drive');
       else await store.keepTrashCopy(projectId, text, 'duplicate in Google Drive', ext);
     }
   }

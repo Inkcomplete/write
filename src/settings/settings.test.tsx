@@ -26,14 +26,14 @@ describe('settings store', () => {
     const s = await loadSettings();
     expect(s).toEqual(defaultSettings());
     expect(s.models).toEqual({ fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL });
-    expect(s.assistant).toEqual({ fix: 'off', continue: 'off', notes: 'off' });
+    expect(s.assistant).toEqual({ fix: 'off', continue: 'off', notes: 'off', worldRules: 'off', worldAsk: 'off' });
   });
 
   it('saveSettings merges a patch, stamps updated and notifies useSettings', async () => {
     const { result } = renderHook(() => useSettings());
     await act(() => saveSettings({ assistant: { fix: 'ask' } }));
     const saved = await act(() => saveSettings({ perBook: { b1: { assistantOff: true } }, models: { deep: 'x' } }));
-    expect(saved.assistant).toEqual({ fix: 'ask', continue: 'off', notes: 'off' });
+    expect(saved.assistant).toEqual({ fix: 'ask', continue: 'off', notes: 'off', worldRules: 'off', worldAsk: 'off' });
     expect(saved.models).toEqual({ fast: DEFAULT_FAST_MODEL, deep: 'x' });
     expect(Date.parse(saved.updated)).toBeGreaterThan(Date.now() - 5000);
     expect(result.current).toEqual(saved);
@@ -55,7 +55,7 @@ describe('settings store', () => {
       value: { version: 1, assistant: { fix: 'maybe', continue: 'on' }, models: { fast: 7 }, perBook: { a: 3, b: { assistantOff: true } } },
     });
     const s = await loadSettings();
-    expect(s.assistant).toEqual({ fix: 'off', continue: 'on', notes: 'off' });
+    expect(s.assistant).toEqual({ fix: 'off', continue: 'on', notes: 'off', worldRules: 'off', worldAsk: 'off' });
     expect(s.models.fast).toBe(DEFAULT_FAST_MODEL);
     expect(s.perBook).toEqual({ b: { assistantOff: true, updated: new Date(0).toISOString() } });
   });
@@ -78,7 +78,7 @@ describe('per-field stamps', () => {
   it('a settings row written before per-field stamps still loads, every field stamped with its old updated', async () => {
     await settingsDb.rows.put({ id: 'settings', value: OLD_FORMAT });
     const s = await loadSettings();
-    expect(s.assistant).toEqual(OLD_FORMAT.assistant);
+    expect(s.assistant).toEqual({ ...OLD_FORMAT.assistant, worldRules: 'off', worldAsk: 'off' });
     expect(s.models).toEqual(OLD_FORMAT.models);
     expect(s.perBook).toEqual({ b: { assistantOff: true, updated: T1 } });
     const stampsBefore = ['assistant.fix', 'assistant.continue', 'assistant.notes', 'models.fast', 'models.deep'] as const;
@@ -115,7 +115,7 @@ describe('per-field stamps', () => {
       updated: T2,
     };
     for (const merged of [mergeSettings(mine, theirs), mergeSettings(theirs, mine)]) {
-      expect(merged.assistant).toEqual({ fix: 'ask', continue: 'on', notes: 'on' });
+      expect(merged.assistant).toEqual({ fix: 'ask', continue: 'on', notes: 'on', worldRules: 'off', worldAsk: 'off' });
       expect(merged.models).toEqual({ fast: 'f', deep: 'their-deep' });
       expect(merged.perBook).toEqual({
         b: { assistantOff: true, updated: T1 }, // a tie on the assistant switch goes to off
@@ -205,12 +205,12 @@ describe('applyRemoteSettings', () => {
     const theirs = { ...OLD_FORMAT, perBook: {}, updated: new Date(Date.now() + 60_000).toISOString() };
     const applied = await applyRemoteSettings(theirs);
     expect(applied.perBook.here).toEqual(mine.perBook.here);
-    expect(applied.assistant).toEqual(OLD_FORMAT.assistant);
+    expect(applied.assistant).toEqual({ ...OLD_FORMAT.assistant, worldRules: 'off', worldAsk: 'off' });
   });
 
   it('malformed fields fall back one by one, as for stored settings', async () => {
     const applied = await applyRemoteSettings({ ...remote, assistant: { fix: 'sometimes' } });
-    expect(applied.assistant).toEqual({ fix: 'off', continue: 'off', notes: 'off' });
+    expect(applied.assistant).toEqual({ fix: 'off', continue: 'off', notes: 'off', worldRules: 'off', worldAsk: 'off' });
     expect(applied.updated).toBe(remote.updated);
   });
 });
@@ -285,6 +285,7 @@ describe('look settings', () => {
     const file = settingsFile(await loadSettings());
     expect(file).toEqual({
       version: 1,
+      // The world switches, never changed, are not written (absent reads as off).
       assistant: { fix: 'off', continue: 'off', notes: 'off' },
       models: { fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL },
       perBook: {},
@@ -292,6 +293,8 @@ describe('look settings', () => {
         'assistant.fix': new Date(0).toISOString(),
         'assistant.continue': new Date(0).toISOString(),
         'assistant.notes': new Date(0).toISOString(),
+        'assistant.worldRules': new Date(0).toISOString(),
+        'assistant.worldAsk': new Date(0).toISOString(),
         'models.fast': new Date(0).toISOString(),
         'models.deep': new Date(0).toISOString(),
       },
@@ -376,5 +379,67 @@ describe('look settings', () => {
     );
     expect(result.current.look).toEqual({ measure: 'wide' });
     expect(result.current.stamps['look.measure']).toBe(stamp);
+  });
+});
+
+describe('the world switches (Rule the World)', () => {
+  it('both default to off', async () => {
+    const s = await loadSettings();
+    expect(s.assistant.worldRules).toBe('off');
+    expect(s.assistant.worldAsk).toBe('off');
+  });
+
+  it('survive a round trip of the settings file, each with its own stamp', async () => {
+    const saved = await saveSettings({ assistant: { worldRules: 'on' } });
+    expect(saved.assistant.worldRules).toBe('on');
+    expect(saved.assistant.worldAsk).toBe('off');
+    expect(Date.parse(saved.stamps['assistant.worldRules'])).toBeGreaterThan(Date.now() - 5000);
+    expect(saved.stamps['assistant.worldAsk']).toBe(new Date(0).toISOString());
+    const file = settingsFile(saved) as { assistant: Record<string, unknown> };
+    // Stored so that off sorts above on (true above false) in an older version's join.
+    expect(file.assistant).toMatchObject({ worldRulesOff: false });
+    expect(file.assistant).not.toHaveProperty('worldAskOff');
+    expect(file.assistant).not.toHaveProperty('worldRules');
+    expect(normaliseSettings(JSON.parse(JSON.stringify(file)))).toEqual(saved);
+    const again = await saveSettings({ assistant: { worldAsk: 'on' } });
+    expect(again.assistant).toMatchObject({ worldRules: 'on', worldAsk: 'on' });
+    expect(await loadSettings()).toEqual(again);
+  });
+
+  it('a file from before them reads as off, and its stamp does not beat a switch turned on since', () => {
+    const old = normaliseSettings(OLD_FORMAT);
+    expect(old.assistant.worldRules).toBe('off');
+    expect(old.assistant.worldAsk).toBe('off');
+    // A field the file never had was never changed: its stamp is the epoch, not the file's.
+    expect(old.stamps['assistant.worldRules']).toBe(new Date(0).toISOString());
+    const mine: Settings = {
+      ...old,
+      assistant: { ...old.assistant, worldRules: 'on' },
+      stamps: { ...old.stamps, 'assistant.worldRules': T1 },
+    };
+    const newerOld = normaliseSettings({ ...OLD_FORMAT, updated: T3 });
+    expect(mergeSettings(mine, newerOld).assistant.worldRules).toBe('on');
+    expect(mergeSettings(newerOld, mine).assistant.worldRules).toBe('on');
+  });
+
+  it('merge field by field with another device', () => {
+    const base = normaliseSettings(OLD_FORMAT);
+    const theirs: Settings = {
+      ...base,
+      assistant: { ...base.assistant, worldRules: 'on', worldAsk: 'on' },
+      stamps: { ...base.stamps, 'assistant.worldRules': T2, 'assistant.worldAsk': T2 },
+      updated: T2,
+    };
+    const mine: Settings = { ...base, assistant: { ...base.assistant, worldAsk: 'off' }, stamps: { ...base.stamps, 'assistant.worldAsk': T3 }, updated: T3 };
+    for (const merged of [mergeSettings(mine, theirs), mergeSettings(theirs, mine)]) {
+      expect(merged.assistant).toMatchObject({ worldRules: 'on', worldAsk: 'off' });
+    }
+    // With an older version: src/settings/settingsOlderVersion.test.ts.
+  });
+
+  it('a file written with the names before release (worldRules: on) reads as off and keeps nothing of them', () => {
+    const s = normaliseSettings({ ...OLD_FORMAT, assistant: { ...OLD_FORMAT.assistant, worldRules: 'on', worldAsk: 'on' } });
+    expect(s.assistant).toMatchObject({ worldRules: 'off', worldAsk: 'off' });
+    expect(JSON.stringify(settingsFile(s))).not.toMatch(/"world(Rules|Ask)"/);
   });
 });

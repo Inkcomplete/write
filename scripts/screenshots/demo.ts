@@ -8,6 +8,7 @@ import { getStore } from '../../src/app/store';
 import { newId } from '../../src/project/ids';
 import { writePictureLine } from '../../src/project/pictures';
 import type { BibleType, SceneMeta, SceneStatus } from '../../src/project/types';
+import type { CardState, CardWidth } from '../../src/world/types';
 import type { NoteEvent, TextAnchor } from '../../src/notes/types';
 import { deviceId } from '../../src/goals/device';
 
@@ -22,6 +23,9 @@ export interface Demo {
   other: string;
   scenes: Record<string, string>;
   entries: Record<string, string>;
+  /** Rule the World in the novel: board and card ids by name. */
+  boards: Record<string, string>;
+  cards: Record<string, string>;
 }
 
 // ---- Pictures ---------------------------------------------------------------------------------------
@@ -307,6 +311,72 @@ const anchor = (text: string, quote: string): TextAnchor => {
   return { quote, prefix: text.slice(Math.max(0, start - 32), start), suffix: text.slice(start + quote.length, start + quote.length + 32), start };
 };
 
+// ---- Rule the World ----------------------------------------------------------------------------------
+
+/** The novel's world: boards with their areas and cards (place, width, state, text), then the lines between cards. */
+const WORLD: {
+  name: string;
+  areas: { name: string; rect: { x: number; y: number; w: number; h: number } }[];
+  cards: { title: string; x: number; y: number; width?: CardWidth; state?: CardState; body: string }[];
+}[] = [
+  {
+    name: 'Skerry Light',
+    areas: [
+      { name: 'The tower', rect: { x: 40, y: 40, w: 760, h: 600 } },
+      { name: 'The keeper’s rules', rect: { x: 840, y: 40, w: 340, h: 600 } },
+    ],
+    cards: [
+      { title: 'The lens', x: 80, y: 100, state: 'settled', body: 'Eight panels of glass, ground in Birmingham in 1871. It turns once every thirty seconds.' },
+      { title: 'The clockwork', x: 460, y: 100, state: 'settled', body: 'A falling weight turns the lens. A full wind lasts about four hours.' },
+      { title: 'The lamp oil', x: 80, y: 420, body: 'Paraffin, forty gallons a month. What happens when the boat is late?' },
+      { title: 'Why four hours?', x: 460, y: 420, state: 'question', body: 'Is that long enough for the storm night, or does she have to stay awake?' },
+      { title: 'Rule 1: The light is never out', x: 880, y: 100, state: 'settled', body: 'From sunset to sunrise, every night, whatever happens in the tower.' },
+      { title: 'Rule 2: Nobody lands after dark', x: 880, y: 420, state: 'settled', body: 'The landing is under water at high tide; at night it cannot be seen.' },
+    ],
+  },
+  {
+    name: 'Harrowby',
+    areas: [{ name: 'The harbour', rect: { x: 40, y: 40, w: 620, h: 300 } }],
+    cards: [
+      { title: 'The ferry', x: 80, y: 100, state: 'settled', body: 'Twice a week in summer, once a week in winter, never on a Sunday.' },
+      { title: 'The ferryman', x: 380, y: 100, state: 'question', body: 'Why will he not tie up at the rock?' },
+      { title: 'The harbour office', x: 80, y: 420, body: 'Keeps the tide tables and the post for the light.' },
+    ],
+  },
+  {
+    name: 'The Ledger',
+    areas: [],
+    cards: [
+      { title: 'The torn page', x: 80, y: 80, state: 'question', body: 'Who tore out the night of the storm, and when?' },
+      { title: 'Anders', x: 380, y: 80, body: 'The assistant keeper in 1984. Left the light the week after the storm.' },
+    ],
+  },
+];
+
+const WORLD_LINES: { from: string; to: string; label: string }[] = [
+  { from: 'The clockwork', to: 'The lens', label: 'turns' },
+  { from: 'The lamp oil', to: 'The lens', label: 'feeds' },
+  { from: 'Why four hours?', to: 'The clockwork', label: 'asks about' },
+  { from: 'Rule 1: The light is never out', to: 'The clockwork', label: 'needs' },
+  { from: 'The ferry', to: 'The lamp oil', label: 'brings' },
+  { from: 'The ferryman', to: 'The ferry', label: 'runs' },
+  { from: 'The torn page', to: 'Anders', label: 'hides' },
+];
+
+/** Writes the world into a book; resolves the ids of its boards and cards by name. */
+async function seedWorld(store: ReturnType<typeof getStore>, projectId: string) {
+  const boards: Record<string, string> = {};
+  const cards: Record<string, string> = {};
+  for (const b of WORLD) {
+    const boardId = await store.createBoard(projectId, b.name);
+    boards[b.name] = boardId;
+    for (const a of b.areas) await store.setArea(projectId, boardId, newId(), { name: a.name, rect: a.rect });
+    for (const c of b.cards) cards[c.title] = await store.createCard(projectId, { boardId, ...c });
+  }
+  for (const l of WORLD_LINES) await store.setLine(projectId, cards[l.from]!, cards[l.to]!, { label: l.label });
+  return { boards, cards };
+}
+
 // ---- The books --------------------------------------------------------------------------------------
 
 /** Writes the three demo books into this browser's store and returns their ids. Call once, in a fresh browser. */
@@ -380,6 +450,9 @@ export async function seed(): Promise<Demo> {
   await store.setCell(novel, scenes['Forty Years']!, letter.id, 'Opened at last.');
   await store.setCell(novel, scenes['Wreckage']!, stranger.id, 'Planks with his ship’s name.');
   await store.setCell(novel, scenes['The Stranger']!, stranger.id, 'Asks the year.');
+
+  // Rule the World.
+  const { boards, cards } = await seedWorld(store, novel);
 
   // Book details and goals.
   await store.setDetail(novel, 'subtitle', 'A novel');
@@ -481,5 +554,5 @@ export async function seed(): Promise<Demo> {
   const mara = await store.createBibleEntry(script, 'character', 'Mara');
   await store.writeBibleEntry(script, { ...mara, aliases: ['Mar', 'The ferrywoman'] }, 'Thirty. Missed the last ferry on purpose.');
 
-  return { novel, script, other, scenes, entries };
+  return { novel, script, other, scenes, entries, boards, cards };
 }

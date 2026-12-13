@@ -38,6 +38,7 @@ import { AuthRequiredError, FileMissingError, OfflineError } from './types';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
 import { setStore } from '../app/store';
 import { ProjectStore } from '../store/projectStore';
+import { cardTextPath } from '../project/paths';
 
 let store: ProjectStore;
 let n = 0;
@@ -342,6 +343,25 @@ describe('Drive duplicates with other text', () => {
     expect(await store.filePaths(m.id)).toEqual(before);
     expect(JSON.stringify(await store.history.db.texts.toArray())).not.toContain('fake-doc');
     expect(useStorageNotices.getState().duplicates['ref-5']).toBeDefined();
+  });
+
+  it('a card’s other text is kept as a card in the trash, on the card’s board, never as a scene (Rule the World)', async () => {
+    const m = await store.createProject('Dup', 'novel');
+    const board = await store.createBoard(m.id, 'Magic');
+    const card = await store.createCard(m.id, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0 });
+    await store.setBinding(m.id, 'gdrive', { id: 'ref-6', title: 'Dup' });
+    const other = `---\nid: ${card}\ntitle: Devourers\nupdated: 2026-12-12T10:00:00.000Z\n---\nThey eat salt and iron.`;
+    const handled = await handler()({ project: { id: 'ref-6', title: 'Dup' }, path: cardTextPath(card), keptId: 'a', ignoredIds: ['b'], differingTexts: [other, other] });
+    expect(handled).toBe(true);
+    expect(await trashTexts(m.id)).toEqual([]);
+    const rows = await store.trashIndex(m.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'card', title: 'Devourers (duplicate in Google Drive)' });
+    expect(await store.readTrashText(m.id, rows[0]!.path)).toContain('They eat salt and iron.');
+    const r = await store.restoreFromTrash(m.id, rows[0]!.path);
+    expect(r).toMatchObject({ kind: 'card', where: 'board', boardId: board });
+    expect((await store.readCard(m.id, r.id)).body).toBe('They eat salt and iron.');
+    expect(useStorageNotices.getState().duplicates['ref-6']).toBeDefined();
   });
 
   it('answers false while no book on this device is linked to that folder, so it is offered again', async () => {

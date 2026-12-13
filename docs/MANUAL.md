@@ -62,6 +62,12 @@ Last updated: 13 December 2026.
 52. [Shared copies](#52-shared-copies)
 53. [Plotris, the game](#53-plotris-the-game)
 54. [Lists, strike-through and underline](#54-lists-strike-through-and-underline)
+55. [Rule the World: boards and cards](#55-rule-the-world-boards-and-cards)
+56. [Lines between cards](#56-lines-between-cards)
+57. [Import a document onto boards](#57-import-a-document-onto-boards)
+58. [Send a card to Sideworld](#58-send-a-card-to-sideworld)
+59. [Rule the World and Claude](#59-rule-the-world-and-claude)
+60. [Rule the World with the keyboard and a screen reader](#60-rule-the-world-with-the-keyboard-and-a-screen-reader)
 
 ## 1. Start a book
 
@@ -83,7 +89,7 @@ The screen has three parts.
 ![The writing screen in the dark look: the binder with chapters, scenes, a sketchpad in violet and the story bible on the left, a scene in the middle with Aa, Insert picture and Add a note above it and a paused promise and Focus under them, and the scene card on the right](screenshots/write.png)
 - **Inspector** (right): three tabs, **Scene card** for the open scene, **Assistant** for Claude's help (sections 17 to 23) and **History** for the scene's earlier versions (section 41).
 
-The bar at the top shows **All books**, the book's title and its four views as large tabs: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35). The one you are in is highlighted. At the right are whether your work is saved (section 11) and **Settings**. The words that say whether your work is saved are also a link to the book's storage screen (section 9). On a phone the tabs show only the module names, and the bar takes more than one row.
+The bar at the top shows **All books**, the book's title and its five views as large tabs: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26), **Rule the World · world building** (section 55) and **Procrastinote · notes** (section 35). The one you are in is highlighted. At the right are whether your work is saved (section 11) and **Settings**. The words that say whether your work is saved are also a link to the book's storage screen (section 9). In a window between 761 and 1,499 px wide, the plain word sits under each tab's name ("corkboard" under Make a Scene) so the five fit on one row. On a phone the tabs show only the module names, smaller, and the bar takes more than one row.
 
 A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export (save a copy)** menu has the screenplay's own items, the binder has **Import a Fountain file** and no **Book details** or **Find and replace**, there is no **Aa** or **Insert picture** above the script, and pages are counted in place of words (section 32).
 
@@ -161,6 +167,7 @@ trash/           scenes, entries and pictures you moved to the trash, and the co
 notes/           your notes (the post-its), one small file for each change (section 35)
 stats/           the word counts, one file for each device that counted words (section 47)
 shares/          the list of what you have shared from the book, with the links (section 52)
+world/           Rule the World: each card's text and placing, and each board (section 55)
 settings.json    your Inkcomplete settings: the assistant switches and models
 ```
 
@@ -294,6 +301,8 @@ Choose one of these for each scene:
 
 Nothing goes to the trash if the two texts are the same, or if the trash already holds the same text. Your choice is then saved to your storage, so the other device gets it on its next check.
 
+**A card of Rule the World** (section 55) comes here when its title or text was changed on both devices: "These cards were changed on this device and on another. Nothing has been lost: choose which text to keep." Its place, state, width and lines never do; those are joined, the newer change winning. "“Keep this device” and “Keep other device” keep the version you do not choose as a card in the trash. “Keep both” adds the other device’s version as a new card beside it." A card removed on this device but changed on the other says "This card was removed on this device. “Keep it removed” keeps the other device’s version as a card in the trash."
+
 Two kinds of card work a little differently:
 
 - **"This scene was removed on this device."** You moved the scene to the trash here, but the other device changed it. **Restore other device's version** brings the scene back into the book with the other device's text (at the end of the binder if it is not already there). **Keep it removed** keeps it out of the book; the other device's version is kept in the book's trash, titled "*scene title* (other device)", and saved to your storage with the rest of the trash. The screen then says "Kept “…” removed. The other device’s version is kept in the trash, titled “… (other device)”."
@@ -399,6 +408,10 @@ In **Settings**, under **Assistant**, each help has its own switch:
 | Fix spelling and typos | On, Ask me first, Off | Corrects obvious slips in a paragraph once you pause. It never rewords. |
 | Continue my sentence | On, Off | Offers a few words to carry on from where you stopped. |
 | Notes on my scene | On, Off | Leaves notes and questions about the scene once you pause. |
+| Check against the world’s rules | On, Off (Off at first) | Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here and the whole-book check. Never with typo fixes (section 59). |
+| Questions about your world | On, Off (Off at first) | Lets you ask Claude about a card (section 59). |
+
+Under the two world switches, Settings says "If another of your devices still runs an older version of Inkcomplete, it may switch this back off until it updates." A world switch you turn on can be turned back off by such a device when your settings sync; it is never turned on by one. Update every device and turn it on again.
 
 Under them, **Assistant off for this book** turns all of it off for the open book, whatever the switches say. A book you have switched off never sends text. This holds at once in every tab on this device, and for the book opened from a zip you export from it. Your other devices follow once your settings have synced, within a few minutes.
 
@@ -506,6 +519,8 @@ After you confirm, Inkcomplete asks Anthropic for an exact count first. If it is
 The story bible goes the same way. A continuation, notes and a question include the entries of your story bible whose title or other name appears in the scene (title, other names and text); entries the scene does not name are left out, and so are entries beyond about 6,000 tokens (the ones named nearest the end of the scene stay). An entry goes whole or not at all, so an entry larger than about 6,000 tokens on its own is never sent with these. A whole-book check sends every entry, and the size and price it shows include them. A typo check does not send the bible; it only uses the names, here in your browser, so that a fix does not change them. In a book where the assistant is off, no bible entry is sent.
 
 **Your notes (the post-its) are never sent** unless you tick **Include the notes on this scene** for a question (section 22); then only the open notes on the open scene go, with that question. No typo fix, continuation, notes check or whole-book check ever sends them, and earlier questions do not send them again. Notes typed into a screenplay's text between `[[` and `]]` are a different thing: they are part of the script and are sent with it (section 34).
+
+**Rule the World** (section 59) sends nothing unless one of its two switches is on: your Settled cards with the requests above, never with typo fixes; or, when you ask about a card, that card, the cards one line away and your Settled cards. Opening or editing a board sends nothing.
 
 **Sketchpads are never sent**: not as other scenes, not in a whole-book check, and the assistant is off while one is open (section 29). Labels, complete marks, the corkboard and the plot grid are not sent either. An older version of Inkcomplete open on another device does not know sketchpads and can send them (section 31).
 
@@ -858,6 +873,8 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Marks on a chapter inside an act.** The corkboard groups by the folders at the top of the book. When a chapter sits inside an act, the chapter's labels and complete mark are not shown on the corkboard; they show in the binder.
 - **A starter label's pill can go missing.** In one rare case, when two copies of an older book are first synced together, a starter label ("Needs review", "Rework" or "Sent for proofreading") used on a chapter can drop out of the label list, and its pill is no longer shown. Make the label again and tick it on the chapter.
 - **Text left by a closed tab holds up its scene.** If a tab closed with unsaved words in a scene, that scene is not synced from this device until you reload the page here (the words are then recovered and saved).
+- **Rule the World in an older version of Inkcomplete.** A device still on a version from before Rule the World does not show it: it leaves the `world` folder alone, never changes or removes a file in it, and keeps syncing the book's text. A tab of such a version left open in the same browser, in a book that has a world and is kept in Google Drive, OneDrive or S3-compatible storage, stops each sync at "Invalid path" before your notes and the book's details are saved there. Nothing is lost; this version's tab finishes the job. Reload the old tab. Such a version can also turn the two world switches back off (section 18).
+- **Rule the World's limits.** **Fit** stops at 25%, so a very wide board is not shown whole. An undo is refused with "That could not be undone." when another device changed the same thing since. A new card can no longer be undone once edited. **What is sent** is built from the cards as last saved. Word footnotes, comments and tracked changes, and pictures, are left out of an import (and counted), and a Markdown code block arrives as plain paragraphs. Sections 55 to 59 say more.
 - **A screenplay in an older version of Inkcomplete.** A screenplay's `project.json` says it was saved in format 2, so that a copy of Inkcomplete from before screenplays cannot mistake it for a novel and quietly strip its scenes out of the binder. That older copy refuses it instead. Opening a screenplay's zip there says "This book was saved by a newer version of Inkcomplete. Update the app to open it." and, for a screenplay in your storage, the storage screen says "This book was saved by a newer version of Inkcomplete. Update the app on this device." Reload the page to get the newest version. Nothing is imported or changed meanwhile. A novel is not affected. A tab of the older copy left open in the same browser where a screenplay is already kept says "Something went wrong reading this book. Reload the page to try again." when it opens that screenplay; reloading the tab fixes it.
 - **A book ignores files of the other kind.** A novel does not show a `.fountain` file that finds its way into the book's files, and a screenplay does not show a `.md` scene file. They stay in the zip export and in your storage, untouched, but the app does not list them. If a scene has both a `.md` and a `.fountain` file, the book opens the one that matches its kind and leaves the other alone.
 - **The PDF typeface cannot print some characters.** The PDF uses the standard Courier typeface and embeds no font. A character it lacks, such as a Greek, Cyrillic, Arabic, Hebrew, Chinese, Japanese or Korean letter, an emoji or many Central European letters, prints as `?`. (A letter stored as a plain letter plus a separate accent is printed as the accented letter.) The export tells you how many and which before it downloads. The Fountain export keeps every character (section 33).
@@ -1283,7 +1300,7 @@ A picture whose line names a picture the book does not hold shows an empty frame
 - Each picture's **⋯** menu has:
   - **Use as cover**, or **Stop using as cover**;
   - **Edit description**: "This changes the description in Pictures only. Scenes keep the description they were given.";
-  - **Where it is used**: the scenes, sketchpads and entries that show it, or "Not used in any scene, sketchpad or entry yet.";
+  - **Where it is used**: the scenes, sketchpads, entries and cards that show it (a card opens on its board, an untitled one listed as "Untitled card"), or "Not used in any scene, sketchpad, entry or card yet.";
   - **Download**, when the picture is on this device: the picture as it is stored in the book;
   - **Move to trash**: asks "Move this picture to the trash?", or, when it is used, says how many places will show an empty frame.
 
@@ -1291,7 +1308,7 @@ If a change cannot be saved, the page says "Could not change the picture. Try ag
 
 ## 41. Go back to an earlier version
 
-Inkcomplete keeps earlier versions of your scenes, sketchpads and story bible entries **on this device**, so you can go back. Open one and choose the **History** tab in the inspector: "Earlier versions of this scene, kept on this device only."
+Inkcomplete keeps earlier versions of your scenes, sketchpads and story bible entries **on this device**, so you can go back. A card of Rule the World keeps its text's earlier versions the same way, under **History** in its side panel (section 55). Open one and choose the **History** tab in the inspector: "Earlier versions of this scene, kept on this device only."
 
 **What is kept, and when.**
 
@@ -1331,10 +1348,12 @@ Your notes (the post-its) are not here: "Notes you moved to the trash are on the
 - A story bible entry goes back to the story bible.
 - A picture goes back to the pictures, and every place that showed it shows it again. Its description is the one this device remembers, or none, and it is not made the cover again.
 - An extra copy comes back as a new scene at the end of the book, or as a new entry.
+- A board of Rule the World (section 55) is one row, for example "Board: Magic, 12 cards"; its cards are not listed one by one. It comes back with its areas, its cards and their lines, lines to other boards included: "Restored the board “Magic” with its 12 cards."
+- A card trashed on its own is a row of its own (**Kind**: **Card**). It goes back to its board: "Restored “Devourers” to the board “Magic”." If that board is in the trash or gone, it goes to the first board, in free space, and the screen says so: "Restored “Devourers” to the board “Places”. Its own board is in the trash." (or "Its own board is gone."). With no board at all, a board named "Restored cards" is made: "Restored “Devourers” to a new board, “Restored cards”. Its own board is gone."
 
 Restoring never writes over the book. If the book already has that scene with other text, the copy from the trash comes back as a new scene at the end of the book. If the text is the same, only the trash copy goes, and the screen says "“The Storm” is already in the book."
 
-**Delete for good** asks first, for example "Delete “The Storm” for good? This cannot be undone. Its earlier versions are deleted too." (for a picture, "Delete this picture for good? This cannot be undone."). **Empty the trash** deletes everything in it for good, after asking "Delete all 3 items in the trash for good? This cannot be undone." These are the only things in Inkcomplete that cannot be undone. They reach only what is in the trash: never the book, a note or another book. After it, the screen says, for example, "Deleted “The Storm” for good." or "Deleted 3 items for good."
+**Delete for good** asks first, for example "Delete “The Storm” for good? This cannot be undone. Its earlier versions are deleted too." (for a board, "Delete the board “Magic” and its 12 cards for good? This cannot be undone.") (for a picture, "Delete this picture for good? This cannot be undone."). **Empty the trash** deletes everything in it for good, after asking "Delete all 3 items in the trash for good? This cannot be undone." These are the only things in Inkcomplete that cannot be undone. They reach only what is in the trash: never the book, a note or another book. After it, the screen says, for example, "Deleted “The Storm” for good." or "Deleted 3 items for good."
 
 **What "for good" means.**
 
@@ -1493,10 +1512,10 @@ Choose **Save**. The goals are part of the book and reach your other devices.
 **Un-progress.** Six honest numbers:
 
 - **Days since last sentence.** "Today. Carry on.", or the day of the last counted word.
-- **Lore-to-story ratio.** Words in Sideworld (the story bible) against words in the book. "The map is winning." when the lore is ahead.
+- **Lore-to-story ratio.** Words in Sideworld (the story bible), and on the cards of Rule the World (section 55), against words in the book. "The map is winning." when the lore is ahead. Card words are lore, never progress.
 - **Projected finish date.** For example "At this pace: May 2027." It needs a target and a week of counting ("Too early to say.").
 - **Darlings killed.** "Words taken out, edit by edit, since counting began. Cutting a paragraph and pasting it elsewhere counts as a killing."
-- **Procrastinote time.** Time in your notes against time in the book, on this device. "Pauses longer than a minute are left out."
+- **Procrastinote time.** Time in your notes against time in the book, on this device. "Pauses longer than a minute are left out." Time on the Rule the World tab counts as planning, like the corkboard and the plot grid: neither book time nor notes time.
 - **Word debt.** What the daily goal has asked for, less what you wrote. "The interest is purely emotional." **Declare bankruptcy** clears it: "Debt cleared. It counts again from today."
 
 **The promise** shows today's promise and your excuses (section 48).
@@ -1577,6 +1596,10 @@ On a Mac, use ⌘ for Ctrl and Option for Alt.
 | **Tab** / **Shift+Tab** | In a script: changes the line type | 32 |
 | **Enter** / **Shift+Enter** | In a script: next line / line break in the same block | 32 |
 | **Escape**, then **Tab** | In a script: leaves the script | 32 |
+| Arrow keys / **Alt** and an arrow key | On a card of Rule the World: go to the nearest card / move the card | 60 |
+| **Enter** / **Delete** | On a card of Rule the World: open its panel / move it to the trash | 60 |
+| **+** / **−** / **0** | On a board of Rule the World: zoom in / zoom out / Fit | 60 |
+| **Ctrl+Shift+Z** | On a board of Rule the World: redo | 55 |
 
 ## 51. Sharing a chapter or the book
 
@@ -1810,3 +1833,138 @@ A numbered item is written `1. ` (then `2. `, and so on). A line `<!-- end list 
 **Importing** (section 6). A Word file keeps its lists, struck and underlined words; a list item in Word that holds two paragraphs becomes two items (where a paste makes the second a sub-item). In a Markdown file, two or more item lines in a row (`-`, `*`, `+`, `1.` or `1)`) make a list; an item may wrap onto lines indented further than its dash or number. Each two to four spaces, or a tab, of indent is one level deeper, up to three levels. A numbered line is an item only when the numbers count 1, 2, 3 in order (a sub-list from 1 too): other numbers, such as years at the start of lines or a list that starts at 5, stay ordinary text with every character: `5. five` and `6. six` on two lines arrive as one paragraph, `5. five 6. six`. A single `- ` line, and items with blank lines between them, stay paragraphs. So a list of exactly one item, exported to Markdown and imported again, comes back as a paragraph starting with a dash (a list of one empty item comes back as the paragraph `-`). The exception is Inkcomplete's own stored form: a line `<!-- list -->` followed by items with blank lines between them (as in "How a list is stored" above) is read as that list, up to a line `<!-- end list -->` or the first paragraph that is not its next item. `~~words~~`, `<s>words</s>` and `<u>words</u>` become struck and underlined words. A code block or a table in a Markdown file is read as ordinary paragraphs and lists, with no word lost. In a Word file, the text around a table inside a list item may run together. A book exported to Word and imported again has two lists of the same kind that meet joined into one list, and its empty items removed; no word is lost. A plain text (.txt) file never makes a list, and keeps a line such as `<!-- list -->` as text.
 
 **On a phone.** On a narrow phone the six buttons wrap onto a second row if there is no room, and the **Binder**, **Scene card**, **Assistant** and **History** buttons under the top bar sit two by two.
+
+## 55. Rule the World: boards and cards
+
+Rule the World (world building) is a board for the world your book is set in: cards you move around, group in areas and join with lines. Its tab at the top of a book, **Rule the World · world building**, sits between Plotris and Procrastinote. It works the same in a novel and a screenplay.
+
+![Rule the World in the dark look: the board Skerry Light at 50%, with two areas, The tower and The keeper’s rules, cards in them joined by lines labelled turns, feeds, asks about and needs, the card The lamp oil selected with a tag “← brings, from The ferry · Harrowby” at its edge, the cards it does not touch dimmed, and the card's side panel open on the right](screenshots/world-board.png)
+
+**The first time.** A book with no boards says "No world yet. The book has been waiting anyway." and "Add a board, or import a document you already have.", with **Add a board** and **Import a document…** (section 57).
+
+**Board and Outline.** Two buttons at the top right of the tab switch between them. **Board** shows the cards where you put them; **Outline** lists the same cards (section 60). With nothing remembered, the tab opens in **Board**; on a screen narrower than 760 px it opens in **Outline**, and **Board** is still there.
+
+**Boards.** A book can have as many boards as you like, for example one for magic, one for places and one for people. They are listed as tabs above the board, each with a **⋯** menu ("Menu for the board “Magic”"), then **Add a board** and **Import a document…**. With more than eight boards, or in a narrow window, the list is a select called **Board**, with the open board's menu beside it. A board's menu has:
+
+- **Rename**: type the name and press **Enter**. A board with no name is called "Untitled board".
+- **Move up** and **Move down**: the board's place in the list ("Moved the board “Magic” to place 2 of 4."). You can also drag a tab.
+- **Merge into…**: every card of this board moves to the board you choose, into a new area named after this board, in free space. "Every card of “Magic” moves to the board you choose, into a new area named “Magic”. Lines are kept. The board “Magic” is then removed. Its own areas are not kept." (draw them again on the board you merged into if you want them; **Undo** brings the board back with its areas) It says "Merged “Magic” into “Lore”.", with **Undo**. It is greyed out when the book has only one board.
+- **Mark all cards as…**: one state (below) for every card on the board, for example after an import. Greyed out on a board with no cards.
+- **Move to trash**: the board goes to the trash with its cards (section 42), with **Undo**.
+
+**Cards.** A card has a title, text, a state, a width and a place on its board.
+
+- **Add a card** with **Card** in the board's toolbar (the card appears in the middle of what you see) or by double-clicking empty board (it appears there). A new card is called "Untitled card", and its side panel opens with the title selected, so you can type the real one.
+- **State**, shown by a mark and a word, never by colour alone: **Idea** (the default, no mark), **Settled** (✓) and **Open question** (?). Settled cards are the rules of your world; only they can be sent to Claude as rules (section 59).
+- **Width**: **Narrow**, **Medium** (the default) or **Wide**. A card on the board is at most 240 px tall and shows the start of its text; open it to read the rest.
+- **Move** a card by dragging it. **Shift+click** adds a card to the selection, and **Shift** and a drag on empty board draws a box that selects the cards in it; dragging one of several selected cards moves them together. The toolbar then says, for example, "3 cards selected".
+
+**The side panel.** Click a card, or press **Enter** on it, to open its panel beside the board (over the board on a phone). It has the card's **Title**, **State** and **Width**, **Insert picture**, and its text, in the same editor as a story bible entry: bold, italic, underline, strike-through, lists and pictures with descriptions (sections 39 and 54). The text saves as you type, like a scene. Under it are the card's area ("Area: Places" or "Not in an area") with **Move to area…**, its **Connections** (section 56), **Ask Claude** (section 59), and **Link to…**, **Send to Sideworld…** (section 58), **Move to board…** and **Move to trash**. **History** at the foot holds the card text's earlier versions (section 41). **Close**, or **Escape**, closes the panel and puts you back on the card.
+
+**Move to board…** puts the card on another board, in free space, and keeps its lines. New arrivals on a board (a moved, restored, merged or imported card, a new area) go to the right of everything already on it, so nothing lands on top of a card.
+
+**Areas.** An area is a named rectangle on a board, such as "Magic" or "Maps". Choose **Area** in the toolbar, then drag on the board to draw it ("Drag on the board to draw the area. Escape stops."); a click without a drag makes one of a usual size. Name it and press **Enter**; an area with no name is "Untitled area". A card belongs to the area its middle is in (the middle of its top part, so a long card does not change area as its text grows); where areas overlap, the smallest one wins. Drag an area by its name bar to move it with its cards, and by a corner to resize it. Its **⋯** menu ("Menu for the area “Places”") renames or deletes it. Deleting an area leaves its cards where they are: "Deleted the area “Places”. Its cards stay where they are.", with **Undo**.
+
+**Moving around.**
+
+- Drag empty board to pan, or use two fingers on a trackpad or touch screen. The mouse wheel pans too.
+- Zoom with **Ctrl** (⌘ on a Mac) and the wheel, a pinch, or the **−** and **+** buttons, from 25% to 200%. **Fit** shows the whole board, but stops at 25%: on a board wider than about four screens, **Fit** shows the middle of it at 25% and you pan for the rest.
+- Each board remembers its last view (where you panned and how far you zoomed), and the book remembers whether you were in **Board** or **Outline**, on this device only. Nothing of it is synced.
+
+**Undo.** **Ctrl+Z** (⌘Z) undoes what you did on the board during this visit: moves, new and trashed cards, areas, lines, state changes, merges and moves between boards. **Ctrl+Shift+Z** (⌘⇧Z) redoes it. The line under the tabs says what happened, often with an **Undo** button. An undo never writes over a newer change from another device: if a card was changed there since, it says "That could not be undone." (or "Some of that could not be undone." when part of it could). A new card can no longer be undone once you have edited its title or text: move it to the trash instead. With nothing left, it says "Nothing to undo."
+
+**Where it is kept.** Rule the World is part of the book, in a folder called `world` beside your scenes. Each card is two files: `world/<id>.md`, its title and text, as plain text like a story bible entry; and `world/<id>.place.json`, a small file of where it sits, its width, its state, its lines and the Sideworld entry it was sent to. Each board is one file, `world/<id>.board.json`, with its name, its place in the list and its areas. All of them can be read in a text editor, without Inkcomplete. They sync with the book (section 9), go in the zip (section 7), and have their place in the trash and History. They are left out of the Word and Markdown exports, the e-book, the printed book, a screenplay's exports and shared copies.
+
+If the tab says "1 file in this book’s world folder could not be read and is left as it is.", a file there was changed by hand or damaged; Inkcomplete leaves it alone. "1 card or board was made by a newer version of Inkcomplete and is not shown. Update the app to see it." means another device runs a newer version: reload the page. A card whose text has arrived before its board is listed under **Not on a board yet** in the Outline until the rest arrives.
+
+## 56. Lines between cards
+
+A line says how two cards are joined: Devourers *feeds* The Emptiness.
+
+**Draw a line.** Hover over a card: a small round handle shows on its right edge, near the bottom. Drag from it to another card. The line runs from the edge of one card to the edge of the other, with an arrowhead at the far end, and the line under the tabs says "Linked “Devourers” to “The Emptiness”." The field **Label of the line** opens at once: type a word or two ("feeds", "becomes", "needs", up to 40 characters) and press **Enter**, or press **Escape** to leave it without a label. Drawing the line and labelling it are two undo steps.
+
+**Change a line.** Double-click a line to change its label. Click it to select it: **Flip** turns it round ("The line now runs from “The Emptiness” to “Devourers”."), and **Delete**, or the **Delete** key, removes it ("Removed the line from “Devourers” to “The Emptiness”."). There is at most one line in each direction between two cards; drawing it again says "“Devourers” was already linked to “The Emptiness”, so nothing was added." Two lines in opposite directions are drawn side by side.
+
+**Across boards.** **Link to…** in a card's panel opens "Link “Devourers” to…": search every card in the book by title (each is listed as "The Emptiness · Multiverse", the first 50 at a time), choose one, add a **Label (optional)** and choose **Link**. On the board, a line to a card on another board ends in a small tag at the card's edge naming the other end: "feeds → The Emptiness · Multiverse", or, for a line coming in, "← feeds, from Devourers · Magic". Activating the tag goes to that board and selects that card.
+
+**What a selected card touches.** Select a card and the lines it has, and the cards at their other ends, stay at full strength; the rest of the board is dimmed. A dimmed card shows in full again while it has focus or the pointer is over it. The panel's **Connections** list each line as a sentence that is also a link to the other card: "feeds → The Emptiness" going out, "← becomes, from Devourers" coming in, with the board named when it is another one ("feeds → The Emptiness · Multiverse"). Each has its label field, **Flip** and **Remove**. With none, it says "No connections yet."
+
+**Cards in the trash.** A line to a card in the trash is not shown. It comes back when the card is restored.
+
+## 57. Import a document onto boards
+
+**Import a document…** turns a world bible you already have into boards and cards. It reads a Word (.docx), Markdown (.md) or plain-text (.txt) file on this device; nothing is sent anywhere. A PDF is refused: "PDF files cannot be imported. Use a Word, Markdown or plain-text file."
+
+![Import a document: Skerry Light notes.md chosen, and under What will be made three boards, The sea with 2 cards, The village with 3 cards and People with 1 card, each ticked, People's cards to start as Settled, and "This adds 3 boards with 6 cards. It never changes or replaces a board you already have." above Import and Cancel](screenshots/world-import.png)
+
+**How the document becomes boards.**
+
+- The highest level of heading that appears more than once makes the boards; the next level down makes the cards. So a document with one `#` title, a `##` heading for each chapter and `###` headings under them gives a board per chapter and a card per `###` heading. The title at the top makes nothing.
+- The text under a card's heading is the card's text. Text between a board's heading and its first card becomes a card named after the board. Text before the first board heading becomes the first card of the first board.
+- A deeper heading stays in the card's text as a paragraph in bold, its words only. Any other heading above the board level is kept the same way, at the start of the next card, so no heading is lost.
+- With only one level of headings that repeats, you get one board, named after the single heading above them or else the file, with a card for each heading: "This document has one level of headings, so it becomes one board with a card for each heading." With no repeated headings at all, one board with one card holding the whole text: "This document has no repeated headings, so it becomes one board with one card holding all of its text."
+- Titles and names are plain text of at most 200 characters; a heading of only marks such as `***` is "Untitled".
+
+**What the text keeps.** The same readers as Import a manuscript (section 6, and section 54 for lists): bold, italic, struck-through and underlined words are kept, and so are lists, as real lists of up to three levels. In a Markdown file, two or more item lines in a row make a list; a numbered line is an item only when the numbers count 1, 2, 3, so lines starting with years stay text. A plain-text file never makes a list. A table becomes plain paragraphs (in Markdown, a paragraph for each line; in Word, one for each cell). In Markdown, the lines of a code block become plain paragraphs, exactly as typed (a `#` there never makes a heading), and the fences are left out. A break line (`***`) makes nothing. Pictures, comments, tracked changes and footnotes in a Word file are left out and counted in the preview, for example "Left out: 1 comment, 1 footnote." and "1 picture in the document is left out. Add it to a card afterwards." Add the pictures to a card by hand afterwards.
+
+**The preview.** Before anything is made, **What will be made** lists each board with its number of cards. Each row has a tick (import it or not) and **Cards start as**: **Idea** (the default), **Settled** or **Open question**. Under it: "This adds 3 boards with 10 cards. It never changes or replaces a board you already have." Choose **Import**. The line under the tabs says "Added 3 boards with 10 cards.", and each board's cards are laid out in a grid of four across, in the document's order. Nothing is linked: draw the lines yourself (section 56). Importing only adds boards; it never changes or replaces one you have. **Mark all cards as…** in a board's menu changes a whole board's state later.
+
+A file that holds nothing says "This file is empty."; a Word file that cannot be read says "This file is not a valid .docx document." Nothing is made either way.
+
+## 58. Send a card to Sideworld
+
+When a card has grown into a character or a place, **Send to Sideworld…** in its panel makes a story bible entry of it (section 24). Choose the **Kind of entry** (character, place, note or research; note unless you choose another) and **Send**. "This makes a story bible entry with the card’s title and text. It is a copy: later changes to one do not change the other." It says "“Mara” is now a story bible entry."
+
+The card then shows **Open in Sideworld** instead, and the entry shows "Sent from Rule the World." with **Open the card**, which takes you back to the card while it is on a board. If the entry is deleted, the card offers **Send to Sideworld…** again. Sideworld itself is unchanged.
+
+## 59. Rule the World and Claude
+
+Nothing on a board is ever sent by opening or editing it. Claude reads your world only when you have your own key (section 17), the book's assistant is on (section 18), and one of two switches in **Settings** is on. Both are **Off** until you turn them on.
+
+| Switch | What it sends, and when |
+|---|---|
+| **Check against the world’s rules** | "Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here and the whole-book check. Ideas and open questions are not sent. A card a Settled card has a line to is named by its title and state, never its text. Never with typo fixes." |
+| **Questions about your world** | "Lets you ask Claude about a card. The card, the cards one line away and your Settled cards are sent when you ask." |
+
+If another of your devices still runs an older version of Inkcomplete, it can turn a world switch you turned on back off when your settings sync, as Settings says under the switches: "If another of your devices still runs an older version of Inkcomplete, it may switch this back off until it updates." Update every device (reload the page) and switch it on again. It never turns one on.
+
+**The world's rules.** With **Check against the world’s rules** on, every Settled card on a board (not in the trash) goes with notes on a scene, questions about a scene, Continue from here and the whole-book check, never with typo fixes. For each card Claude gets its board's name, its title, its text (a picture as its description only, never the picture), and its lines going out as plain sentences: "Devourers feeds The Emptiness." A card a Settled card has a line to is named by its title and state, never its text: "Devourers feeds The Emptiness (an idea, not settled)." Ideas and open questions are never sent as rules, and a line to a card in the trash is not sent. The rules go in the part of the request Claude keeps for a few minutes, so a second request soon after reads them at the cheaper cached rate.
+
+**The limit.** About 12,000 tokens of rules. Over it, whole cards are left out, never part of one: boards in their order, cards on a board by title, each card whole or not at all, so tidying a board never changes which cards go. The assistant panel says once, for example, "2 settled cards did not fit and were not sent to Claude. Rule the World shows which.", and the Outline marks each one "Not sent to Claude: over the limit". The tab says what Claude would read, for example "Claude reads 23 settled cards, about 5,400 tokens", or "Claude reads 21 of 23 settled cards, about 12,000 tokens. The rest do not fit." With the switch off, it says "Claude reads nothing from your boards. To change that, switch on “Check against the world’s rules” in Settings."; with no Settled card, "Claude reads nothing yet: no card is marked Settled."
+
+**The world note.** With the rules sent, a margin note can be of a new kind, **world**: the scene breaks a rule of the world. It names the card, "Rule: Rule 3: Only the living cast", and **Show the rule** opens that card in Rule the World. A finding of the whole-book check can name a rule the same way. The limits on automatic notes are unchanged, and it works in screenplays too. A rule that has since left its board says "This rule is no longer on a board."
+
+![Ask Claude in a card's panel: the card The lamp oil with its connections "feeds → The lens" and "← brings, from The ferry · Harrowby", the three ready questions, Your own question and Ask, and under them Claude's answer to What does this contradict? with Keep as a card](screenshots/world-ask.png)
+
+**Ask Claude on a card.** With **Questions about your world** on, a card's panel has **Ask Claude**: three ready questions, **What does this contradict?**, **What is missing here?** and **What follows from this?**, and **Your own question** with **Ask**. Claude gets the card, every card one line away in either direction (on any board, in any state, each marked with its state so an idea is not taken for a rule), the lines between them, and your Settled cards within the limit above, whatever **Check against the world’s rules** says. A Settled card's line goes only when the card at its other end is sent too, named by its title and state, never its text. A card two lines away is not sent. **What is sent** lists it all by title, before or after you ask ("This card", "Cards one line away", "Settled cards"). The list is built from the cards as last saved, so a word typed in the last second may go but not yet show there. The answer streams, with **Stop**, and never changes a card. **Keep as a card** makes a new Idea card beside it with the answer, called for example "Claude on “Devourers”: What does this contradict?", linked to the card you asked about by a line labelled "about": "Kept as a card, linked to “Devourers”." One question at a time; nothing of the conversation is kept, and closing the panel stops it.
+
+Asking about one card, then another, costs a little more than asking twice about the same card: the cached part of the request leaves out the card asked about and its neighbours, so it differs from card to card.
+
+**What could mislead Claude.** A card title written to look like a state marker, such as "Fake (board: X; settled)", is sent as written; the card's true state is always the last one on its heading line. Only you write titles, so this matters only if you mislead Claude yourself.
+
+## 60. Rule the World with the keyboard and a screen reader
+
+Everything in Rule the World can be done without a mouse. What needs dragging on the board (drawing a line, the selection box, resizing an area) has a button in the side panel or the Outline.
+
+**On the board.**
+
+| Keys | What they do |
+|---|---|
+| **Tab** | Goes from card to card in reading order (top to bottom, then left to right), then to the tags of lines to other boards |
+| Arrow keys, on a card | Go to the nearest card in that direction |
+| **Alt** and an arrow key | Moves the card 20 px; a run of moves is one undo step |
+| **Enter** or **Space** | Opens the card's side panel |
+| **Escape** | In the panel: closes it and returns to the card. On a card: clears the selection |
+| **Delete** (or **Backspace**) | Moves the card to the trash, with **Undo**; on a selected line, removes the line |
+| Arrow keys, on the board itself | Pan |
+| **+** / **−** | Zoom in / out |
+| **0** | **Fit** |
+| **Ctrl+Z** / **Ctrl+Shift+Z** | Undo / redo (⌘ on a Mac) |
+
+**The Outline.** The same boards and cards, as a list: each board a section, each area a group inside it, and cards outside any area under **Not in an area**. Cards are in reading order of their place on the board. A row reads, for example, "Devourers, Settled, 1 connection"; opening it gives the same side panel as on the board. Each board is a section you can open and close, with **Add a card** and **Add an area**; an area's menu has **Rename** and **Delete area**. Tick cards with their **Select “Devourers”** boxes to act on several at once from the bar "3 cards selected": **Change state…**, **Move to area…**, **Move to board…** and **Move to trash**. Every action of the board is here as a button, so nothing needs dragging.
+
+![The Outline of the board Skerry Light: the areas The tower and The keeper’s rules as groups, each card a row with its title, state and number of connections](screenshots/world-outline.png)
+
+**With a screen reader.** The board is a list of cards. Each card is read with its title, state, area and number of connections, for example "The lens. Settled. In the area The tower. 2 connections." Moves, new lines, states and undos are announced in the line under the tabs ("Moved “The lens” to the area “The tower”.", "Linked “Devourers” to “The Emptiness”."). The tab's name is always read with its plain words: "Rule the World world building". The marks of the states are read as words, and the dimming of what a card does not touch is never the only way to tell: the panel's **Connections** says it in sentences.
+
+**Moving or reduced motion.** With **Reduce motion** set on your device, panning, zooming and dimming happen at once, with no movement on screen.

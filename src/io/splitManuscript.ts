@@ -5,6 +5,21 @@ export type Block =
   | { kind: 'h1' | 'h2' | 'break' | 'p'; text: string }
   | { kind: 'list'; items: { level: ListLevel; ordered: boolean; md: string }[] };
 type ListItems = Extract<Block, { kind: 'list' }>['items'];
+
+/**
+ * A block as the readers read it, every heading with its level. Import a manuscript keeps two
+ * levels (manuscriptBlocks); Rule the World's Import a document keeps them all (importRich.ts).
+ */
+export type ReadBlock = Exclude<Block, { kind: 'h1' | 'h2' }> | { kind: 'h'; level: 1 | 2 | 3 | 4 | 5 | 6; text: string };
+
+/** Read blocks as Import a manuscript keeps them: `#` a chapter, `##` a scene, a deeper heading's words a paragraph (none when it has none). */
+export function manuscriptBlocks(blocks: readonly ReadBlock[]): Block[] {
+  return blocks.flatMap((b): Block[] => {
+    if (b.kind !== 'h') return [b];
+    if (b.level === 1 || b.level === 2) return [{ kind: b.level === 1 ? 'h1' : 'h2', text: b.text }];
+    return /\S/.test(b.text) ? [{ kind: 'p', text: b.text }] : [];
+  });
+}
 export interface ImportedChapter {
   title: string;
   scenes: { title: string; body: string }[];
@@ -16,7 +31,7 @@ export interface ImportedChapter {
  * (the Markdown export escapes `<`, `[`, `|` and the like in titles too). A heading with struck or
  * underlined words (a Word heading, `# ~~x~~`) gives its plain text, as the editor reads it.
  */
-function plainTitle(text: string, fallback: string): string {
+export function plainTitle(text: string, fallback: string): string {
   const plain = plainTextIfStruckOrUnderlined(text) ?? text.replace(/\\([!-/:-@[-`{-~])|\*+/g, (_m, c: string | undefined) => c ?? '');
   const t = plain.trim();
   return t || fallback;
@@ -67,7 +82,7 @@ export function splitManuscript(blocks: Block[]): ImportedChapter[] {
  * end marker when the paragraph after it (past any literal end markers) would read as its next item;
  * a paragraph that is the list marker line is escaped, so it never starts a list.
  */
-function sceneBody(paras: readonly (string | ListItems)[]): string {
+export function sceneBody(paras: readonly (string | ListItems)[]): string {
   return paras
     .map((p, i) => {
       if (typeof p === 'string') return p === LIST_START ? `\\${p}` : p;

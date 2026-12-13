@@ -7,6 +7,9 @@ import FormatTools from './FormatTools';
 import type { TextNotes } from './NotesMargin';
 import { PictureHostFor } from './InsertPicture';
 import { BIBLE_TYPES } from '../project/types';
+import { useWorld } from './useWorld';
+import { worldHref } from './router';
+import { isLive } from '../world/model';
 import type { BibleMeta, BibleType } from '../project/types';
 
 type EntryChange = Partial<Pick<BibleMeta, 'title' | 'type' | 'aliases'>>;
@@ -64,8 +67,20 @@ export default function BibleEditor({
     selected.current?.();
   }, [selectTitle]);
 
+  // An entry sent from a card (Send to Sideworld): where it came from, while that card is on a board.
+  const fromCard = typeof meta.extra?.fromCard === 'string' ? meta.extra.fromCard : null;
+  const source = useWorld((s) => {
+    const card = fromCard ? s.world.cards.get(fromCard) : undefined;
+    return card && isLive(s.world, card) ? card : null;
+  });
+
   return (
     <article className={notes?.beside ? 'bible-entry with-margin' : 'bible-entry'} style={column}>
+      {source && projectId && (
+        <p className="entry-source">
+          Sent from Rule the World. <a href={worldHref(projectId, { board: source.boardId!, card: source.id })}>Open the card</a>
+        </p>
+      )}
       <form className="bible-fields" onSubmit={(e) => e.preventDefault()}>
         <div className="field">
           <label htmlFor="bible-title">Title</label>

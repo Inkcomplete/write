@@ -13,8 +13,13 @@ import {
 import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellKey } from '../project/manifest';
 import { hasFrontMatter } from '../project/sceneFile';
 import {
+  cardIdOf,
+  cardPlacingPath,
   hasBookExtension,
   inNoteFolder,
+  inWorldFolder,
+  isCardTextPath,
+  isWorldRecordPath,
   inShareFolder,
   isManuscriptPath,
   isPicturePath,
@@ -40,6 +45,8 @@ import { parseShareFile, serializeShareRecord } from '../share/shareRecord';
 import { deletedForGood, isForGood, wordsSum, type ForGood } from '../notes/fold';
 import { parseNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
+import { mergeWorldRecord } from './mergeWorld';
+import { parseWorldRecord, serializeWorldRecord } from '../world/records';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -189,7 +196,7 @@ function manifestProblem(text: string, projectId: string): SyncResult['problem']
 
 /**
  * One reconciliation pass between the local copy of a linked book and its remote folder.
- * Paths are handled one at a time, start to finish: trash/ first, then the other files,
+ * Paths are handled one at a time, start to finish: the world's records first, then trash/, then the other files,
  * then the remote removal of files deleted here, then project.json, so that neither a
  * manifest nor a deletion runs ahead of the files it depends on. No store transaction is
  * held across a provider call. Never overwrites or deletes text that exists on only one side.
@@ -370,7 +377,8 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
         if (e instanceof FileMissingError) continue; // left to the first pass
         // A word record is not the book (step 10), nor is a share record (step 11): one that
         // cannot be read or stored never stops the book from opening. It is left to the first pass too.
-        if (!isStatsPath(path) && !isSharePath(path)) throw e;
+        // Nor is a world record (Rule the World): the book opens, and the first pass fetches it.
+        if (!isStatsPath(path) && !isSharePath(path) && !isWorldRecordPath(path)) throw e;
         console.error(e);
       }
     }
@@ -523,10 +531,15 @@ class Pass {
     // The word records (step 10) and the share records (step 11) come last and apart, after the
     // book's text; nothing else under stats/ or shares/ is touched.
     const records = every.filter((p) => isStatsPath(p) || isSharePath(p));
-    const paths = every.filter((p) => !inStatsFolder(p) && !inShareFolder(p));
+    // The world's records (Rule the World) come first and apart, before the book's text: a device
+    // must hold a card's `bin: gone` before the text pass meets the card's missing text file, or it
+    // would push the text back. A card's text is text. Nothing else under world/ is touched.
+    const world = every.filter(isWorldRecordPath);
+    const paths = every.filter((p) => !inStatsFolder(p) && !inShareFolder(p) && (!inWorldFolder(p) || isCardTextPath(p)));
     // The notes come after the rest of the text, as their folder's name always put them: they have rules of their own (syncNotes).
     const text = paths.filter((p) => !inNoteFolder(p));
     const ordered = [...text.filter((p) => isTextTrash(p)), ...text.filter((p) => !isTextTrash(p))];
+    await this.syncWorldRecords(world);
     for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
     await this.syncNotes(paths.filter(inNoteFolder), files, tombstones);
     for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
@@ -881,6 +894,97 @@ class Pass {
     if (saved) await this.push(path, saved, got.revision);
   }
 
+  /**
+   * The world's records (Rule the World, Task 2): each card's placing and each board, before the
+   * book's text. Unlike the word and share records, an error is not swallowed: the arrangement is
+   * the writer's work, so a record that cannot be sent ends the pass as a text file's would, and
+   * waits for the next. The app never deletes a record: a removal noted for one is dropped. A book
+   * with no world costs nothing: no snapshot, no call.
+   */
+  private async syncWorldRecords(paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    const snap = await this.store.worldSnapshot(this.projectId);
+    const files = new Map(snap.files.map((f) => [f.path, f]));
+    const tombstones = new Set(snap.tombstones.map((t) => t.path));
+    for (const path of paths) {
+      if (tombstones.has(path)) await this.store.clearTombstone(this.projectId, path);
+      await this.handleWorldRecord(path, files.get(path), this.remote.get(path));
+    }
+  }
+
+  /**
+   * One world record, as handleShare carries a share record (pulled when new or changed in the
+   * storage, pushed when changed here, put back when the storage lost it; never a conflict, never
+   * kept in History, never deleted), read by parseWorldRecord and merged field by field by
+   * mergeWorldRecord, also when this device's copy has no change of its own, so an older copy put
+   * back in the storage never takes a change back. One in a newer format (a later build's) is left
+   * alone as handleRecord leaves a newer word record: never merged, and never written over in the
+   * storage; a clean copy here that this version cannot merge takes the storage's.
+   */
+  private async handleWorldRecord(path: string, local: SyncFile | undefined, remote: RemoteFile | undefined): Promise<void> {
+    if (!local) {
+      if (!remote || this.pushOnly) return;
+      const got = await this.read(path);
+      if (!got || isBlank(got.text)) return;
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path);
+      return;
+    }
+    // The storage has none: a record here is put back (a newer one too); one that cannot be read stays here.
+    const putBack = async (): Promise<void> => {
+      if (parseWorldRecord(path, local.text) !== null) await this.push(path, local, null);
+    };
+    if (!remote) return putBack();
+    if (remote.revision === local.remoteRev) {
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, remote.revision);
+      return;
+    }
+    if (this.pushOnly) return;
+    const got = await this.read(path);
+    if (!got) return putBack();
+    if (got.revision === local.remoteRev) {
+      // The listing was late: the file is still the one this device last saw.
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, got.revision);
+      return;
+    }
+    if (got.text === local.text) {
+      // The same record on both sides: a write whose answer was lost, or the other device's same change.
+      await this.store.markPushed(this.projectId, path, local.localRev, got.revision, local.text);
+      this.settled(path, got.revision);
+      return;
+    }
+    const mine = parseWorldRecord(path, local.text);
+    const theirs = parseWorldRecord(path, got.text);
+    // A later build's record in the storage: left there as it is, and this device's copy as it is.
+    // The revisions never agree, so every later pass reads it again until this version is updated.
+    if (theirs === 'newer') return;
+    if (mine === 'newer') {
+      // A later build's record here: never merged. A clean one is only what the storage had: take what it has now.
+      if (!local.dirty && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
+      return;
+    }
+    if (!theirs) {
+      if (mine) return this.push(path, local, got.revision);
+      if (!local.dirty && !isBlank(got.text) && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
+      return;
+    }
+    const remoteCopy = { text: got.text, remoteRev: got.revision };
+    if (!mine) {
+      if (await this.store.saveMergedWorld(this.projectId, path, got.text, local.localRev, remoteCopy)) this.pulled(path);
+      return;
+    }
+    // Keys this version does not know: this device's win only when it has a change of its own to push.
+    const merged = serializeWorldRecord(local.dirty ? mergeWorldRecord(mine, theirs) : mergeWorldRecord(theirs, mine));
+    const same = merged === serializeWorldRecord(theirs);
+    const text = same ? got.text : merged;
+    if (!(await this.store.saveMergedWorld(this.projectId, path, text, local.localRev, remoteCopy))) return; // changed meanwhile: the next pass looks again
+    if (merged !== serializeWorldRecord(mine)) this.result.pulled++;
+    if (same) return this.settled(path, got.revision);
+    const saved = await this.store.syncFile(this.projectId, path);
+    if (saved) await this.push(path, saved, got.revision);
+  }
+
   private async handle(path: string, local: SyncFile | undefined, tomb: string | undefined, remote: RemoteFile | undefined): Promise<void> {
     if (local && tomb !== undefined) {
       // The path was written again after a deletion: the file wins. A new row has no remote
@@ -996,6 +1100,7 @@ class Pass {
    */
   private async handleRemotelyAbsent(path: string, local: SyncFile): Promise<void> {
     if (isTextTrash(path)) return this.removedFromTrash(path, local);
+    if (isCardTextPath(path)) return this.cardRemovedElsewhere(path, local);
     const trash = trashCopyOf(path);
     const arrivedAfter = trash !== null && this.trashAt.has(trash) && this.trashAt.get(trash)! > (local.at ?? 0);
     const trashedElsewhere =
@@ -1032,6 +1137,29 @@ class Pass {
     this.localPaths.delete(path);
     this.trashText.delete(path);
     this.trashAt.delete(path);
+  }
+
+  /**
+   * A card's text file (world/<id>.md) that the storage does not have. Another device deleted the
+   * card for good (plan D3) when all of this holds, as for removedFromTrash: the file here is clean
+   * and was synced; the pass may pull; the listing shows this book's project.json; a direct read
+   * confirms the file is gone; and this device's placing of the card (pulled in this pass's record
+   * phase, before the text) says `bin: gone`. Then the text is kept as a version and the file
+   * removed here (applyCardRemoved, which refuses without the version). Anything else, a card
+   * changed here among them, is pushed again: the words are never lost to a deletion.
+   */
+  private async cardRemovedElsewhere(path: string, local: SyncFile): Promise<void> {
+    if (local.dirty || local.remoteRev === null || this.pushOnly || !this.manifestListed) return this.push(path, local, null);
+    const placing = await this.store.syncFile(this.projectId, cardPlacingPath(cardIdOf(path)!));
+    const record = placing ? parseWorldRecord(placing.path, placing.text) : null;
+    const gone = record !== null && record !== 'newer' && record.kind === 'placing' && record.value.bin.v === 'gone';
+    if (!gone) return this.push(path, local, null);
+    const got = await this.read(path);
+    // The listing was late: the file is there, and is handled as any file that is.
+    if (got) return this.handle(path, local, undefined, this.remote.get(path));
+    if (!(await this.store.applyCardRemoved(this.projectId, path, local.localRev))) return;
+    this.result.pulled++;
+    this.localPaths.delete(path);
   }
 
   /** A file deleted here that the remote still had at `tomb` when it was deleted. */

@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
 import { flushPendingSave } from './autosave';
 import { getStore } from './store';
+import { useWorld } from './useWorld';
 import { bookHref } from './router';
 import { resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
@@ -420,6 +421,59 @@ describe('Check the whole book', () => {
     await waitFor(() => expect(live()).toHaveTextContent('Claude found 3 things to look at in the book.'));
   });
 
+  it('the world’s rules are read again when the book is sent: a switch turned off meanwhile sends none, a card changed meanwhile goes as it is now', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0, state: 'settled' });
+    await saveSettings({ assistant: { worldRules: 'on' } });
+    fake.tokens = 50;
+    fake.script({ value: { findings: [] } }, { value: { findings: [] } });
+    const { user } = await openAsk();
+    // The card changes after the confirmation opened: what goes is the card as it is when sent.
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await confirmGroup();
+    const { meta } = await store.readCard(pid, card);
+    await store.writeCard(pid, meta, 'They eat iron now.');
+    await useWorld.getState().load(pid);
+    await user.click(ask().getByRole('button', { name: 'Send the whole book' }));
+    await ask().findByText('Claude found nothing to point out in this book.');
+    expect(fake.requests[0]!.stable.join('\n')).toContain('They eat iron now.');
+    expect(fake.requests[0]!.stable.join('\n')).not.toContain('They eat salt.');
+    // The switch goes off after the confirmation opened: no card goes.
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await confirmGroup();
+    await saveSettings({ assistant: { worldRules: 'off' } });
+    await user.click(ask().getByRole('button', { name: 'Send the whole book' }));
+    await waitFor(() => expect(fake.requests).toHaveLength(2));
+    const second = JSON.stringify(fake.requests[1]);
+    expect(second).not.toContain('Devourers');
+    expect(second).not.toContain('They eat iron');
+    expect(fake.requests[1]!.instructions).not.toContain('world’s rules');
+  });
+
+  it('a finding that names a rule shows it on a line of its own, and says when the rule is no longer on a board', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0, state: 'settled' });
+    await saveSettings({ assistant: { worldRules: 'on' } });
+    fake.tokens = 50;
+    fake.script({ value: { findings: [{ scene: 2, note: 'A machine works magic here.', rule: 1 }] } });
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
+    const text = await ask().findByText('A machine works magic here.');
+    const item = text.closest('li')!;
+    expect(text.tagName).toBe('P');
+    const rule = within(item).getByText('Rule: Devourers');
+    expect(rule.closest('p')).not.toBe(text);
+    expect(rule.closest('p')).not.toBeNull();
+    expect(within(item).getByRole('button', { name: 'Show the rule “Devourers”' })).toBeVisible();
+    await store.trashCards(pid, [card]);
+    await act(() => useWorld.getState().load(pid));
+    expect(await within(item).findByText('This rule is no longer on a board.')).toBeVisible();
+    expect(within(item).queryByRole('button', { name: 'Show the rule “Devourers”' })).toBeNull();
+  });
+
   it('when the exact count is well above the estimate, the writer is asked again with the exact number', async () => {
     fake.tokens = 900;
     fake.script({ value: { findings: [] } });
@@ -433,6 +487,37 @@ describe('Check the whole book', () => {
     await ask().findByText('Claude found nothing to point out in this book.');
     expect(fake.counted).toHaveLength(1);
     expect(fake.requests).toHaveLength(1);
+  });
+
+  it('asked again after the count, the world’s rules changed since: counted again and asked again, never sent unseen', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0, state: 'settled' });
+    await saveSettings({ assistant: { worldRules: 'on' } });
+    fake.tokens = 900;
+    fake.script({ value: { findings: [] } });
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
+    const again = await ask().findByRole('group', { name: /The exact count is higher than the estimate/ });
+    expect(fake.counted).toHaveLength(1);
+    // A rule grows after the writer saw the count.
+    const { meta } = await store.readCard(pid, card);
+    await store.writeCard(pid, meta, `They eat salt. ${'And iron. '.repeat(40)}`);
+    await useWorld.getState().load(pid);
+    fake.tokens = 950;
+    await user.click(within(again).getByRole('button', { name: 'Send the whole book' }));
+    const third = await ask().findByRole('group', { name: /The exact count is higher than the estimate/ });
+    expect(third).toHaveTextContent('about 950 tokens.');
+    expect(fake.counted).toHaveLength(2);
+    expect(fake.counted[1]!.stable.join('\n')).toContain('And iron.');
+    expect(fake.requests).toHaveLength(0);
+    // Nothing changed since: the next yes sends what was counted.
+    await user.click(within(third).getByRole('button', { name: 'Send the whole book' }));
+    await ask().findByText('Claude found nothing to point out in this book.');
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.counted).toHaveLength(2);
+    expect(fake.requests[0]!.stable.join('\n')).toContain('And iron.');
   });
 
   it('a book whose exact count is over the limit is refused with the limit, and nothing is sent', async () => {

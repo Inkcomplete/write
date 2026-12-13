@@ -9,6 +9,7 @@ import { editOpenScene, flushPendingSave, hasPendingSave, onSaved } from './auto
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
 import { resetNotes, useNotes } from '../notes/useNotes';
+import { resetWorld, useWorld } from './useWorld';
 import type { BeatTemplate } from '../project/beats';
 import type { SceneExt } from '../project/paths';
 
@@ -179,13 +180,14 @@ export const useProject = create<ProjectState>()((set, get) => {
     const token = ++refreshToken;
     const store = getStore();
     const notes = useNotes.getState().load(projectId); // never rejects
+    const world = useWorld.getState().load(projectId); // never rejects
     const [manifest, index, bible] = await Promise.all([
       store.loadManifest(projectId),
       store.sceneIndex(projectId),
       store.bibleIndex(projectId),
     ]);
     if (token === refreshToken && get().manifest?.id === projectId) set({ manifest, index, bible });
-    await notes;
+    await Promise.all([notes, world]);
   };
 
   /** The store changed here: a linked book pushes it once the writer pauses. */
@@ -302,6 +304,7 @@ export const useProject = create<ProjectState>()((set, get) => {
       const store = getStore();
       // The book's notes load alongside (an earlier book's are cleared at once); this never rejects.
       const notes = useNotes.getState().load(projectId);
+      const world = useWorld.getState().load(projectId); // the world too, the same way
       try {
         await store.open();
         const [manifest, index, bible] = await Promise.all([
@@ -310,7 +313,7 @@ export const useProject = create<ProjectState>()((set, get) => {
           store.bibleIndex(projectId),
         ]);
         if (token === loadToken) set({ status: 'ready', manifest, index, bible });
-        await notes;
+        await Promise.all([notes, world]);
       } catch (e) {
         if (token !== loadToken) return;
         if (e instanceof StorageUnavailableError) set({ status: 'storage-unavailable' });
@@ -615,4 +618,5 @@ export function resetProject(): void {
   loadToken++;
   useProject.setState({ ...initial });
   resetNotes();
+  resetWorld();
 }

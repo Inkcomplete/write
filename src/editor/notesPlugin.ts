@@ -36,9 +36,7 @@ import { continueInFlight, fixInFlight, subscribeContinueSettled, subscribeFixSe
 import { holdProbe, type Probe } from '../assistant/probe';
 import {
   NOTES_REFUSED_TEXT,
-  NOTES_SCHEMA,
   NOTE_KINDS,
-  SCREENPLAY_NOTES_SCHEMA,
   SCREENPLAY_NOTE_KINDS,
   NOTES_TOO_LONG_TEXT,
   NOTES_TOO_SHORT_TEXT,
@@ -48,9 +46,11 @@ import {
   isWordChar,
   noteKey,
   notesAnnouncement,
+  notesSchema,
   readNotesAnswer,
   type NoteAnswer,
 } from '../assistant/notes';
+import type { WorldRuleRef } from '../assistant/worldRules';
 import { announce, clearSceneNotes, registerNotesActions, setSceneNotes, type NoteItem } from '../assistant/assistantStore';
 import { getSettings, subscribeSettings } from '../settings/settings';
 import { onPassDone, syncPassRunning } from '../sync/syncScheduler';
@@ -494,7 +494,8 @@ export class NotesController {
       ...list(NOTES_TEXT.writerFacts, facts.filter((f) => factsEdited.includes(f))),
       ...list(NOTES_TEXT.earlierFacts, facts.filter((f) => !factsEdited.includes(f))),
     ].join('\n\n');
-    const instructions = instructionsFor(this.opts.script ? 'screenplay' : 'novel', 'notes');
+    const world = context.world !== undefined;
+    const instructions = instructionsFor(this.opts.script ? 'screenplay' : 'novel', 'notes', { world });
     if (estimateTokens([instructions, ...context.stable, volatile]) > NOTES_LIMITS.maxInputTokens) {
       this.completed(run);
       setSceneNotes(this.opts.sceneId, { notice: NOTES_TOO_LONG_TEXT });
@@ -507,7 +508,7 @@ export class NotesController {
         instructions,
         stable: context.stable,
         volatile,
-        schema: this.opts.script ? SCREENPLAY_NOTES_SCHEMA : NOTES_SCHEMA,
+        schema: notesSchema({ script: this.opts.script === true, world }),
         maxTokens: NOTES_LIMITS.maxTokens,
         // Tried again by the controller itself (the editor's one probe, growing waits).
         maxRetries: 0,
@@ -522,7 +523,7 @@ export class NotesController {
     if (!this.live(run)) return;
     this.probe.reset();
     this.completed(run);
-    this.answered(run, value, revision);
+    this.answered(run, value, revision, context.world?.rules);
   }
 
   /** The run settled the text it was about: change is counted afresh from it. */
@@ -555,8 +556,10 @@ export class NotesController {
     this.completed(run);
   }
 
-  private answered(run: Run, value: unknown, revision: string | null): void {
-    const read = readNotesAnswer(value, this.opts.script ? SCREENPLAY_NOTE_KINDS : NOTE_KINDS);
+  /** `rules`: the world's rules sent with the request, if any: only then may a note be a world note. */
+  private answered(run: Run, value: unknown, revision: string | null, rules?: readonly WorldRuleRef[]): void {
+    const kinds = this.opts.script ? SCREENPLAY_NOTE_KINDS : NOTE_KINDS;
+    const read = readNotesAnswer(value, rules ? [...kinds, 'world'] : kinds, rules);
     if (!read) return;
     const before = this.mem.notes;
     this.mem.notes = read.notes
@@ -677,6 +680,7 @@ export class NotesController {
       };
       if (n.suggestion) item.suggestion = n.suggestion;
       if (n.kept) item.kept = true;
+      if (n.rule) item.rule = n.rule;
       return item;
     });
     const key = JSON.stringify(notes);

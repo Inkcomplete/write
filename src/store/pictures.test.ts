@@ -316,6 +316,26 @@ describe('pictures in the store', () => {
     expect(await store.pictureUses(m.id, 'nosuchpic000')).toEqual([]);
   });
 
+  it('pictureUses: live cards of Rule the World count, after the entries; a card in the trash does not; typed text counts', async () => {
+    const store = await fresh();
+    const m = await store.createProject('x', 'novel');
+    const pic = await store.addPicture(m.id, file(jpeg()), 'd');
+    const line = writePictureLine({ description: 'x', id: pic.id, ext: 'jpg' });
+    const entry = await store.createBibleEntry(m.id, 'place', 'The marsh');
+    await store.writeBibleEntry(m.id, entry, line);
+    const board = await store.createBoard(m.id, 'Places');
+    const live = await store.createCard(m.id, { boardId: board, title: 'Salt flats', body: `Wide.\n\n${line}`, x: 0, y: 0 });
+    const trashed = await store.createCard(m.id, { boardId: board, title: 'Old shore', body: line, x: 300, y: 0 });
+    await store.trashCards(m.id, [trashed]);
+    const plain = await store.createCard(m.id, { boardId: board, title: 'Plain', body: 'No picture.', x: 600, y: 0 });
+    expect(await store.pictureUses(m.id, pic.id)).toEqual([
+      { path: `bible/${entry.id}.md`, title: 'The marsh' },
+      { path: `world/${live}.md`, title: 'Salt flats' },
+    ]);
+    const unsaved = (path: string) => (path === `world/${plain}.md` ? { title: 'Plain (typing)', body: line } : null);
+    expect((await store.pictureUses(m.id, pic.id, unsaved)).map((u) => u.title)).toEqual(['The marsh', 'Salt flats', 'Plain (typing)']);
+  });
+
   it('deleting a book deletes its pictures, their bytes and tombstones; another book keeps its own', async () => {
     const store = await fresh();
     const a = await store.createProject('a', 'novel');

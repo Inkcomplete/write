@@ -518,3 +518,20 @@ describe('useProject and the notes of the open book', () => {
     expect(useNotes.getState()).toMatchObject({ projectId: null, notes: [], unreadable: 0 });
   });
 });
+
+describe('useProject and the world of the open book (Rule the World)', () => {
+  it('opening the book loads its world; a refresh reads it again; closing the book clears it', async () => {
+    const { useWorld } = await import('./useWorld');
+    const board = await store.createBoard(pid, 'Places');
+    await store.createCard(pid, { boardId: board, title: 'Devourers', x: 80, y: 80 });
+    await s().load(pid);
+    expect(useWorld.getState().projectId).toBe(pid);
+    expect([...useWorld.getState().world.cards.values()].map((c) => c.title)).toEqual(['Devourers']);
+    await store.createCard(pid, { boardId: board, title: 'Tide', x: 380, y: 80 });
+    await s().refresh();
+    expect([...useWorld.getState().world.cards.values()].map((c) => c.title).sort()).toEqual(['Devourers', 'Tide']);
+    resetProject();
+    expect(useWorld.getState().projectId).toBeNull();
+    expect(useWorld.getState().world.cards.size).toBe(0);
+  });
+});

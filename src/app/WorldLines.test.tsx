@@ -1,0 +1,255 @@
+// Lines on the Board (Task 7): drawn between live cards only, tags for lines to another board that
+// take the writer there, what one selected card touches, a line's label from a double-click, Flip
+// and Delete on a selected line, and a line drawn from a card's handle taken back with Ctrl+Z.
+// jsdom draws nothing: the viewport is at (0, 0), the view at 100%, and a card not measured counts
+// as CARD_MAX_H / 2 tall, so the board's coordinates are the pointer's.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { freshStore, openApp } from './testing';
+import { flushPendingSave } from './autosave';
+import { worldHref } from './router';
+import { rememberWorldView } from './worldViewMemory';
+import { useWorld } from './useWorld';
+import { buildWorld } from '../world/model';
+import type { ProjectStore } from '../store/projectStore';
+
+vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
+
+let store: ProjectStore;
+let pid: string;
+let magic: string;
+
+beforeEach(async () => {
+  localStorage.clear();
+  store = await freshStore();
+  pid = (await store.createProject('The Salt Road', 'novel')).id;
+  magic = await store.createBoard(pid, 'Magic');
+  rememberWorldView(pid, { mode: 'board', boardId: magic });
+});
+
+afterEach(async () => {
+  cleanup();
+  await flushPendingSave();
+  localStorage.clear();
+});
+
+const card = (title: string, x: number, y: number, boardId = magic) => store.createCard(pid, { boardId, title, body: '', x, y });
+const lines = async () => buildWorld(await store.worldFiles(pid)).lines;
+const drawn = () => [...document.querySelectorAll<SVGElement>('[data-line]')].map((g) => g.dataset.line);
+const item = (id: string) => document.querySelector<HTMLElement>(`[data-world-card-item="${id}"]`)!;
+const viewport = () => screen.getByRole('region', { name: 'Board Magic' });
+
+async function openBoard() {
+  openApp(worldHref(pid));
+  await screen.findByRole('region', { name: 'Board Magic' });
+}
+
+/** A click (pointer down and up, not moved) at a point of the board. */
+function tap(target: HTMLElement, x: number, y: number, pointerId = 1) {
+  fireEvent.pointerDown(target, { pointerId, button: 0, clientX: x, clientY: y, isPrimary: true });
+  fireEvent.pointerUp(target, { pointerId, button: 0, clientX: x, clientY: y, isPrimary: true });
+}
+
+describe('lines on the Board', () => {
+  it('a line to a card in the trash is not drawn, and is drawn again once the card is restored', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    await store.setLine(pid, a, b, { label: 'feeds' });
+    await openBoard();
+    await waitFor(() => expect(drawn()).toEqual([`${a}>${b}`]));
+    expect(screen.getByText('feeds')).toBeVisible();
+    await useWorld.getState().act((s, p) => s.trashCards(p, [b]));
+    await waitFor(() => expect(drawn()).toEqual([]));
+    expect(screen.queryByText('feeds')).toBeNull();
+    await useWorld.getState().act((s, p) => s.restoreCard(p, b));
+    await waitFor(() => expect(drawn()).toEqual([`${a}>${b}`]));
+  });
+
+  it('a line to another board is a tag named → The Emptiness · Multiverse, and activating it goes there and selects that card', async () => {
+    const multiverse = await store.createBoard(pid, 'Multiverse');
+    const a = await card('Devourers', 60, 80);
+    const e = await card('The Emptiness', 300, 300, multiverse);
+    const m = await card('Magic users', 2000, 2000, multiverse);
+    await store.setLine(pid, a, e, {});
+    await store.setLine(pid, m, a, { label: 'becomes' });
+    await openBoard();
+    expect(await screen.findByRole('button', { name: '← becomes, from Magic users · Multiverse' })).toBeVisible();
+    await userEvent.click(await screen.findByRole('button', { name: '→ The Emptiness · Multiverse' }));
+    const there = await screen.findByRole('region', { name: 'Board Multiverse' });
+    const target = await within(there).findByRole('button', { name: /^The Emptiness\./ });
+    await waitFor(() => expect(target).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expect(target).toHaveFocus());
+    // And the tag back, on this board, is the incoming one.
+    expect(within(there).getByRole('button', { name: '← Devourers · Magic' })).toBeVisible();
+  });
+
+  it('on a phone, a tag goes to the card on the Board without opening the panel over it, and the card has focus', async () => {
+    window.matchMedia = ((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList) as typeof window.matchMedia;
+    try {
+      const multiverse = await store.createBoard(pid, 'Multiverse');
+      const a = await card('Devourers', 60, 80);
+      const e = await card('The Emptiness', 300, 300, multiverse);
+      await store.setLine(pid, a, e, {});
+      openApp(worldHref(pid));
+      await userEvent.click(await screen.findByRole('button', { name: 'Board' }));
+      await userEvent.click(await screen.findByRole('button', { name: '→ The Emptiness · Multiverse' }));
+      const there = await screen.findByRole('region', { name: 'Board Multiverse' });
+      const target = await within(there).findByRole('button', { name: /^The Emptiness\./ });
+      await waitFor(() => expect(target).toHaveFocus());
+      expect(target).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('region', { name: 'Card' })).toBeNull();
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+
+  it('selecting a card dims every card that is not at the other end of one of its lines', async () => {
+    const a = await card('Devourers', 60, 80);
+    const out = await card('The Emptiness', 500, 80);
+    const into = await card('Mages', 60, 500);
+    const none = await card('Tide', 500, 500);
+    await store.setLine(pid, a, out, {});
+    await store.setLine(pid, into, a, {});
+    await openBoard();
+    const dev = await screen.findByRole('button', { name: /^Devourers\./ });
+    expect(document.querySelectorAll('.dim')).toHaveLength(0);
+    dev.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(item(none)).toHaveClass('dim'));
+    for (const id of [a, out, into]) expect(item(id)).not.toHaveClass('dim');
+    // Its lines stay; a line between others would dim.
+    for (const g of document.querySelectorAll('[data-line]')) expect(g).not.toHaveClass('dim');
+    // Two selected: nothing is dimmed.
+    fireEvent.pointerDown(item(none).firstElementChild!, { pointerId: 3, button: 0, clientX: 600, clientY: 560, shiftKey: true, isPrimary: true });
+    fireEvent.pointerUp(item(none).firstElementChild!, { pointerId: 3, button: 0, clientX: 600, clientY: 560, shiftKey: true, isPrimary: true });
+    await waitFor(() => expect(document.querySelectorAll('.dim')).toHaveLength(0));
+  });
+
+  it('double-clicking a line opens its label; Enter saves “becomes”, Escape leaves it as it was', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    await store.setLine(pid, a, b, {});
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(1));
+    // The line runs from (320, 140) to (500, 140); a point 2 px off it.
+    tap(viewport(), 410, 142);
+    tap(viewport(), 410, 142);
+    const field = await screen.findByRole('textbox', { name: 'Label of the line' });
+    await waitFor(() => expect(field).toHaveFocus());
+    await userEvent.type(field, 'becomes{Enter}');
+    await waitFor(async () => expect(await lines()).toEqual([{ from: a, to: b, label: 'becomes' }]));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label of the line' })).toBeNull());
+    tap(viewport(), 410, 146);
+    tap(viewport(), 410, 146);
+    const again = await screen.findByRole('textbox', { name: 'Label of the line' });
+    await waitFor(() => expect(again).toHaveFocus());
+    expect(again).toHaveValue('becomes');
+    await userEvent.clear(again);
+    await userEvent.type(again, 'starves{Escape}');
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label of the line' })).toBeNull());
+    expect(await lines()).toEqual([{ from: a, to: b, label: 'becomes' }]);
+    // 9 px off the line is empty board: a tap there selects nothing.
+    tap(viewport(), 410, 149);
+    expect(screen.queryByRole('button', { name: 'Flip' })).toBeNull();
+  });
+
+  it('Flip on a selected line turns it, and says so when a line the other way exists', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    const c = await card('Salt', 60, 500);
+    const d = await card('Iron', 500, 500);
+    await store.setLine(pid, a, b, {});
+    await store.setLine(pid, c, d, { label: 'feeds' });
+    await store.setLine(pid, d, c, { label: 'rusts' });
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(3));
+    tap(viewport(), 410, 140);
+    const tools = await screen.findByRole('group', { name: 'The line from “Devourers” to “The Emptiness”' });
+    await userEvent.click(within(tools).getByRole('button', { name: 'Flip' }));
+    expect(await screen.findByText('The line now runs from “The Emptiness” to “Devourers”.')).toBeVisible();
+    await waitFor(async () => expect((await lines()).filter((l) => l.from === b || l.to === b)).toEqual([{ from: b, to: a, label: '' }]));
+    // One of a pair: the other way is taken.
+    const chip = screen.getByText('feeds');
+    tap(chip, 0, 0);
+    const pair = await screen.findByRole('group', { name: 'The line from “Salt” to “Iron”' });
+    await userEvent.click(within(pair).getByRole('button', { name: 'Flip' }));
+    expect(await screen.findByText('There is already a line from “Iron” to “Salt”.')).toBeVisible();
+    // Delete on the keyboard removes the selected line.
+    tap(screen.getByText('feeds'), 0, 0);
+    await screen.findByRole('group', { name: 'The line from “Salt” to “Iron”' });
+    viewport().focus();
+    await userEvent.keyboard('{Delete}');
+    expect(await screen.findByText('Removed the line from “Salt” to “Iron”.')).toBeVisible();
+    await waitFor(async () => expect((await lines()).some((l) => l.from === c && l.to === d)).toBe(false));
+    expect((await lines()).some((l) => l.from === d && l.to === c)).toBe(true);
+  });
+
+  it('drawing a line and Ctrl+Z removes it', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    await openBoard();
+    const handle = await waitFor(() => document.querySelector<HTMLElement>(`[data-world-handle="${a}"]`)!);
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 320, clientY: 190, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 450, clientY: 160, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 600, clientY: 140, isPrimary: true });
+    fireEvent.pointerUp(viewport(), { pointerId: 1, clientX: 600, clientY: 140, isPrimary: true });
+    expect(await screen.findByText('Linked “Devourers” to “The Emptiness”.')).toBeVisible();
+    await waitFor(async () => expect(await lines()).toEqual([{ from: a, to: b, label: '' }]));
+    const field = await screen.findByRole('textbox', { name: 'Label of the line' });
+    await waitFor(() => expect(field).toHaveFocus());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label of the line' })).toBeNull());
+    await waitFor(() => expect(viewport()).toHaveFocus());
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    await waitFor(async () => expect(await lines()).toEqual([]));
+    // Released on empty board, nothing is made.
+    fireEvent.pointerDown(handle, { pointerId: 2, button: 0, clientX: 320, clientY: 190, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 2, clientX: 900, clientY: 900, isPrimary: true });
+    fireEvent.pointerUp(viewport(), { pointerId: 2, clientX: 900, clientY: 900, isPrimary: true });
+    expect(await lines()).toEqual([]);
+  });
+
+  it('drawing again onto a card already linked keeps its label, writes nothing and adds no undo step: the label field opens with it', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    await store.setLine(pid, a, b, { label: 'feeds' });
+    await openBoard();
+    const before = await store.worldFiles(pid);
+    const handle = await waitFor(() => document.querySelector<HTMLElement>(`[data-world-handle="${a}"]`)!);
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 320, clientY: 190, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 450, clientY: 160, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 600, clientY: 140, isPrimary: true });
+    fireEvent.pointerUp(viewport(), { pointerId: 1, clientX: 600, clientY: 140, isPrimary: true });
+    const field = await screen.findByRole('textbox', { name: 'Label of the line' });
+    expect(field).toHaveValue('feeds');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label of the line' })).toBeNull());
+    expect(await lines()).toEqual([{ from: a, to: b, label: 'feeds' }]);
+    expect(await store.worldFiles(pid)).toEqual(before);
+    await waitFor(() => expect(viewport()).toHaveFocus());
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Nothing to undo.')).toBeVisible();
+  });
+
+
+  it('a label half typed is saved when its field goes because the line left the board', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    const multiverse = await store.createBoard(pid, 'Multiverse');
+    await store.setLine(pid, a, b, {});
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(1));
+    tap(viewport(), 410, 142);
+    tap(viewport(), 410, 142);
+    const field = await screen.findByRole('textbox', { name: 'Label of the line' });
+    await waitFor(() => expect(field).toHaveFocus());
+    await userEvent.type(field, 'fee');
+    // Another device moves The Emptiness to another board: the line becomes a tag, the field goes.
+    await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: b, boardId: multiverse }]));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label of the line' })).toBeNull());
+    await waitFor(async () => expect(await lines()).toEqual([{ from: a, to: b, label: 'fee' }]));
+  });
+
+});

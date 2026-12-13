@@ -51,9 +51,13 @@ import { holdProbe, type Probe } from '../assistant/probe';
 import { getSettings, subscribeSettings } from '../settings/settings';
 import { hasHardwareKeyboard, subscribeKeyboard } from './keyboard';
 import { estimateTokens } from '../assistant/estimateTokens';
+import type { WorldSent } from '../assistant/context';
 
-/** Gives the stable context and the scene (with `body` as its text) for a request. */
-export type ContextLoader = (body: string) => Promise<{ stable: string[]; scene: string }>;
+/**
+ * Gives the stable context and the scene (with `body` as its text) for a request, and `world` when
+ * the world's rules (Rule the World) are in the stable context.
+ */
+export type ContextLoader = (body: string) => Promise<{ stable: string[]; scene: string; world?: WorldSent }>;
 
 export interface ContinueOptions {
   projectId: string;
@@ -543,7 +547,7 @@ export class ContinueController {
     // In a screenplay, Claude is also told the type of the line the writer is on.
     const lineType = script && req.lastType && req.lastType !== 'raw' ? `\n${SCREENPLAY_TEXT.lineType}: ${TYPE_LABELS[req.lastType]}.` : '';
     const volatile = `${context.scene}\n\n${ending(req.lastText)}${lineType}`;
-    const instructions = instructionsFor(script ? 'screenplay' : 'novel', 'continue');
+    const instructions = instructionsFor(script ? 'screenplay' : 'novel', 'continue', { world: context.world !== undefined });
     if (estimateTokens([instructions, ...context.stable, volatile]) > CONTINUE_LIMITS.maxInputTokens) {
       this.noteTooLong();
       this.dismiss();

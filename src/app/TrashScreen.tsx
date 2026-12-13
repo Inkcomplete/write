@@ -13,7 +13,7 @@ import { useLive } from './useLive';
 import { useProject } from './useProject';
 import { picturesEdited } from './PicturesPanel';
 import { thumbnailAt } from './pictureThumbs';
-import { bookHref, notesHref, picturesHref, trashHref, useRoute } from './router';
+import { bookHref, notesHref, picturesHref, trashHref, useRoute, worldHref } from './router';
 import { formatSize, plural } from './format';
 import { formatWhen, itemsLine } from './historyWords';
 import { requestSync } from '../sync/syncScheduler';
@@ -29,6 +29,8 @@ export const KIND_LABEL: Record<TrashKind, string> = {
   entry: 'Story bible entry',
   picture: 'Picture',
   copy: 'Extra copy',
+  card: 'Card',
+  board: 'Board',
 };
 export const EXTRA_COPY_HELP = 'A second copy that syncing kept so no text was lost.';
 export const TRASH_EMPTY = 'The trash is empty.';
@@ -40,9 +42,23 @@ export const OWN_BIN: Partial<Record<ProviderId, string>> = {
 };
 const WENT_WRONG = 'Something went wrong. What is still listed here is still in the trash.';
 
-/** The name a row shows: a picture this device knows no description of is `Picture` (F19). */
-const nameOf = (item: { kind: TrashKind; title: string }) =>
-  item.title || (item.kind === 'picture' ? 'Picture' : item.kind === 'entry' ? 'Untitled entry' : item.kind === 'note-page' ? UNTITLED_NOTE : 'Untitled scene');
+/** What an item with no title is called, by kind; a picture this device knows no description of is `Picture` (F19). */
+const UNTITLED: Record<TrashKind, string> = {
+  scene: 'Untitled scene',
+  'note-page': UNTITLED_NOTE,
+  entry: 'Untitled entry',
+  picture: 'Picture',
+  copy: 'Untitled scene',
+  card: 'Untitled card',
+  board: 'Untitled board',
+};
+
+/** An item's own name: its title, or what an untitled one of its kind is called. */
+const titleOf = (item: { kind: TrashKind; title: string }) => item.title || UNTITLED[item.kind];
+
+/** The name a row shows: a board's says how many cards went to the trash with it (`Board: Magic, 12 cards`). */
+const nameOf = (item: { kind: TrashKind; title: string; cards?: number }) =>
+  item.kind === 'board' ? `${KIND_LABEL.board}: ${titleOf(item)}, ${plural(item.cards ?? 0, 'card')}` : titleOf(item);
 
 /** Where a restored item went, for `Restored “<title>” to <place>.` */
 function placeOf(r: TrashRestore): string {
@@ -53,7 +69,22 @@ function placeOf(r: TrashRestore): string {
   return 'the end of the book';
 }
 
+/** What the screen says after a restore. `cards`: how many cards a board's row listed. */
+function restoredSaid(item: { kind: TrashKind }, r: TrashRestore, cards?: number): string {
+  const name = titleOf({ kind: item.kind, title: r.title });
+  if (r.where === 'already-there') return `“${name}” is already in the book.`;
+  // Rule the World: a board comes back with its cards; a card to its board, or the first board, or a new one.
+  if (r.kind === 'board') return cards ? `Restored the board “${name}” with its ${plural(cards, 'card')}.` : `Restored the board “${name}”.`;
+  if (r.where === 'board') return `Restored “${name}” to the board “${r.boardTitle ?? ''}”.`;
+  const own = r.ownBoardInTrash ? 'Its own board is in the trash.' : 'Its own board is gone.';
+  if (r.where === 'other-board') return `Restored “${name}” to the board “${r.boardTitle ?? ''}”. ${own}`;
+  if (r.where === 'new-board') return `Restored “${name}” to a new board, “${r.boardTitle ?? ''}”. ${own}`;
+  return `Restored “${name}” to ${placeOf(r)}.`;
+}
+
 function restoredHref(projectId: string, r: TrashRestore): string {
+  if (r.kind === 'card') return worldHref(projectId, { ...(r.boardId ? { board: r.boardId } : {}), card: r.id });
+  if (r.kind === 'board') return worldHref(projectId, { board: r.id });
   if (r.kind === 'picture') return picturesHref(projectId);
   return r.kind === 'bible' ? bookHref(projectId, { bibleId: r.id }) : bookHref(projectId, r.id);
 }
@@ -187,11 +218,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
     after('trash', index);
     try {
       const r = await store.restoreFromTrash(projectId, item.path);
-      setSaid(
-        r.where === 'already-there'
-          ? { text: `“${nameOf({ kind: item.kind, title: r.title })}” is already in the book.`, restored: r }
-          : { text: `Restored “${nameOf({ kind: item.kind, title: r.title })}” to ${placeOf(r)}.`, restored: r },
-      );
+      setSaid({ text: restoredSaid(item, r, item.cards), restored: r });
       await changed(r.kind === 'picture');
     } catch (e) {
       console.error(e);
@@ -207,7 +234,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
     after('trash', index);
     try {
       await store.deleteForGood(projectId, item.path);
-      setSaid({ text: `Deleted “${nameOf(item)}” for good.` });
+      setSaid({ text: item.kind === 'board' ? `Deleted the board “${titleOf(item)}” for good.` : `Deleted “${nameOf(item)}” for good.` });
     } catch (e) {
       // It can fail after the file went (its earlier versions could not be deleted): the list says what is left.
       console.error(e);
@@ -239,7 +266,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
     try {
       const r = await store.restoreRemoved(projectId, item.versionId);
       if (!r) throw new Error('not restored');
-      setSaid({ text: `Restored “${nameOf({ kind: item.kind, title: r.title })}” to ${placeOf(r)}.`, restored: r });
+      setSaid({ text: restoredSaid(item, r), restored: r });
       await changed(false);
     } catch (e) {
       console.error(e);
@@ -327,9 +354,11 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
                     <td role="cell" data-label="Moved to trash">{item.trashedAt ? <time dateTime={item.trashedAt}>{formatWhen(item.trashedAt)}</time> : '—'}</td>
                     <td role="cell" data-label="Size">{formatSize(item.bytes)}</td>
                     <td role="cell" className="trash-actions">
-                      <button type="button" aria-label={`View ${name}`} disabled={busy === item.path || busy === 'all'} onClick={() => setDialog({ kind: 'view', item })}>
-                        View
-                      </button>
+                      {item.kind !== 'board' && (
+                        <button type="button" aria-label={`View ${name}`} disabled={busy === item.path || busy === 'all'} onClick={() => setDialog({ kind: 'view', item })}>
+                          View
+                        </button>
+                      )}
                       <button type="button" aria-label={`Restore ${name}`} disabled={busy === item.path || busy === 'all'} onClick={() => void running(item.path, () => restore(item, index))}>
                         Restore
                       </button>
@@ -417,7 +446,9 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
           text={
             dialog.item.kind === 'picture'
               ? 'Delete this picture for good? This cannot be undone.'
-              : `Delete “${nameOf(dialog.item)}” for good? This cannot be undone. Its earlier versions are deleted too.`
+              : dialog.item.kind === 'board'
+                ? `Delete the board “${titleOf(dialog.item)}” and its ${plural(dialog.item.cards ?? 0, 'card')} for good? This cannot be undone.`
+                : `Delete “${nameOf(dialog.item)}” for good? This cannot be undone. Its earlier versions are deleted too.`
           }
           confirmLabel="Delete for good"
           danger

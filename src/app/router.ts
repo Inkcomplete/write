@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Note } from '../notes/fold';
 import type { NoteTarget } from '../notes/types';
 
-export type BookView = 'write' | 'corkboard' | 'plot' | 'notes';
+export type BookView = 'write' | 'corkboard' | 'plot' | 'notes' | 'world';
 
 export type Route =
   | { name: 'list' }
@@ -47,7 +47,7 @@ export function parseHash(whole: string): Route {
   if (f) return { name: 'find', projectId: f[1]!, scene: query.get('scene') || null };
   const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures|trash|details|print|progress|sharing)\/?$/.exec(hash);
   if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures' | 'trash' | 'details' | 'print' | 'progress' | 'sharing', projectId: c[1]! };
-  const v = /^#\/p\/([^/]+)\/(corkboard|plot|notes)\/?$/.exec(hash);
+  const v = /^#\/p\/([^/]+)\/(corkboard|plot|notes|world)\/?$/.exec(hash);
   if (v) return { name: 'book', projectId: v[1]!, view: v[2] as BookView, sceneId: null, bibleId: null, query };
   const m = /^#\/p\/([^/]+)(?:\/([sb])\/([^/]+))?\/?$/.exec(hash);
   if (m) {
@@ -69,7 +69,7 @@ export type BookTarget = { sceneId?: string | null; bibleId?: string | null; vie
 /** `bookHref(id)`, `bookHref(id, sceneId)` or `bookHref(id, { sceneId | bibleId | view })`. */
 export function bookHref(projectId: string, target?: string | null | BookTarget): string {
   const t: BookTarget = typeof target === 'string' || target == null ? { sceneId: target } : target;
-  if (t.view === 'corkboard' || t.view === 'plot' || t.view === 'notes') return `#/p/${projectId}/${t.view}`;
+  if (t.view === 'corkboard' || t.view === 'plot' || t.view === 'notes' || t.view === 'world') return `#/p/${projectId}/${t.view}`;
   if (t.sceneId) return `#/p/${projectId}/s/${t.sceneId}`;
   if (t.bibleId) return `#/p/${projectId}/b/${t.bibleId}`;
   return `#/p/${projectId}`;
@@ -101,6 +101,15 @@ export function notesHref(projectId: string, f: Partial<NotesFilters> = {}): str
   if (f.target) q.set('target', f.target);
   const query = q.toString();
   return `#/p/${projectId}/notes${query ? `?${query}` : ''}`;
+}
+
+/** Rule the World: `#/p/<id>/world`, with `?board=…&card=…` when a board or a card is to be shown. */
+export function worldHref(projectId: string, target?: { board?: string; card?: string }): string {
+  const q = new URLSearchParams();
+  if (target?.board) q.set('board', target.board);
+  if (target?.card) q.set('card', target.card);
+  const query = q.toString();
+  return `#/p/${projectId}/world${query ? `?${query}` : ''}`;
 }
 
 /** The filters in a notes route's query; anything unknown reads as its default. */

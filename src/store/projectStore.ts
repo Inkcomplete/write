@@ -66,10 +66,24 @@ import {
   SHARE_FOLDER,
   shareIdOf,
   sharePath,
+  cardIdOf,
+  cardPlacingPath,
+  cardTextPath,
+  boardFilePath,
+  boardIdOf,
+  isCardTextPath,
+  isWorldRecordPath,
+  WORLD_FOLDER,
   type PictureExt,
   type SceneExt,
 } from '../project/paths';
-import { newId } from '../project/ids';
+import { isAppId, newId } from '../project/ids';
+import { parseCardFile, serializeCardFile } from '../world/cardFile';
+import { CARD_MAX_H, CARD_W, FREE_GAP, freeSpot, gridFrom } from '../world/layout';
+import { buildWorld, cardsOn, isLive, type World } from '../world/model';
+import { newBoardFile, newPlacing, parseWorldRecord, serializeWorldRecord } from '../world/records';
+import { EPOCH, setReg } from '../world/registers';
+import type { AreaRec, BoardFile, CardMeta, CardState, CardWidth, LineRec, Placing, Rect } from '../world/types';
 import { wordsSum, filesOfNote, foldNotes, isForGood } from '../notes/fold';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
@@ -271,6 +285,7 @@ const kindOf = (path: string | null, text: string): 'scene' | 'bible' =>
 function titleOfFile(path: string, text: string): string {
   try {
     if (path === MANIFEST_PATH) return parseManifest(text).title;
+    if (isCardTextPath(path)) return parseCardFile(text).meta.title;
     if (kindOf(path, text) === 'bible') return parseBibleFile(text).meta.title;
     const { meta, body } = parseSceneFile(text);
     return parsePath(path)?.ext === 'fountain' && scenePage(meta) !== 'note' ? scriptSceneTitle(body, meta.title) : meta.title;
@@ -355,7 +370,7 @@ export interface WriteOptions {
 const KEEP_TRIES = 4;
 
 /** What a file in the trash is (F18): a text file's kind is read from its text; `picture` is a picture file. */
-export type TrashKind = 'scene' | 'note-page' | 'entry' | 'picture' | 'copy';
+export type TrashKind = 'scene' | 'note-page' | 'entry' | 'picture' | 'copy' | 'card' | 'board';
 
 /** One row of the trash list. */
 export interface TrashItem {
@@ -369,13 +384,15 @@ export interface TrashItem {
   trashedAt: string | null;
   /** 0 for a picture. */
   words: number;
-  /** UTF-8 bytes of the file; a picture's bytes. */
+  /** UTF-8 bytes of the file; a picture's bytes; a board's, the sum of its cards' text files. */
   bytes: number;
+  /** A board's: how many cards went to the trash with it. */
+  cards?: number;
 }
 
 /** Where a file restored from the trash went, for the sentence after it (section F). */
 export interface TrashRestore {
-  kind: 'scene' | 'bible' | 'picture';
+  kind: 'scene' | 'bible' | 'picture' | 'card' | 'board';
   /** The id it has in the book now: a new one when `asNew`. */
   id: string;
   /** The path of the file in the book now. */
@@ -388,12 +405,79 @@ export interface TrashRestore {
    * `pictures`: the book's pictures;
    * `already-there`: the book already held this text, or this picture, under this id, so only the trash copy went (F37).
    */
-  where: 'place' | 'end-of-folder' | 'end-of-book' | 'bible' | 'pictures' | 'already-there';
+  where: 'place' | 'end-of-folder' | 'end-of-book' | 'bible' | 'pictures' | 'already-there' | 'board' | 'other-board' | 'new-board';
   /** The folder it is in now, and its title; null at the top of the book and for an entry. */
   folderId: string | null;
   folderTitle: string | null;
   /** True when the book already held other text, or another picture, under its id, so it came back as a new scene, entry or picture (F37, F4). */
   asNew: boolean;
+  /**
+   * A card's or a board's (Rule the World): the board it is on now, and its name. `board`: its own
+   * board (a board: itself); `other-board`: its board is gone, so the first board, in free space;
+   * `new-board`: there was no board, so a new one named `Restored cards`.
+   */
+  boardId?: string;
+  boardTitle?: string;
+  /** A card's, with `other-board` or `new-board`: its own board is in the trash (not gone for good). */
+  ownBoardInTrash?: boolean;
+}
+
+/** What undoes a merge of boards: the cards' places before it and the area it made (empty when it made none). */
+/** One card's change for placeCards; `was`: what it must be now for the change to apply. */
+export interface CardChange {
+  id: string;
+  boardId?: string;
+  x?: number;
+  y?: number;
+  width?: CardWidth;
+  state?: CardState;
+  sideworld?: string | null;
+  onBoard?: string;
+  was?: { boardId?: string; x?: number; y?: number; width?: CardWidth; state?: CardState };
+}
+
+export interface MergeUndo {
+  fromId: string;
+  intoId: string;
+  areaId: string;
+  /** Each card's place on `from` before the merge. */
+  cards: { id: string; x: number; y: number }[];
+  /** Each card's place on `into` after it: undoing moves back only a card still there. */
+  to?: { id: string; x: number; y: number }[];
+}
+
+/** The world as stored: buildWorld's, the records that could be read (by card and by board id) and the cards' texts. */
+interface WorldState {
+  world: World;
+  placings: Map<string, Placing>;
+  boards: Map<string, BoardFile>;
+  texts: Map<string, string>;
+}
+
+/** A new board with no name is named so; a card whose board is gone goes to a new board so named when there is no other. */
+const UNTITLED_BOARD = 'Untitled board';
+const RESTORED_BOARD = 'Restored cards';
+/** A title or name is one line of at most this many characters; a line's label of at most LABEL_MAX (as src/world/records.ts reads them). */
+const NAME_MAX = 200;
+const LABEL_MAX = 40;
+/** A Sideworld entry's id as a placing may hold it (src/world/records.ts). */
+const ENTRY_REF = /^[^/\s]{1,200}$/;
+/** Coordinates are whole numbers within this distance of 0 (src/world/records.ts). */
+const COORD_LIMIT = 100_000;
+
+/** `s` as one line (line breaks become spaces) of at most `max` characters. */
+const oneLine = (s: string, max: number): string => [...s.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')].slice(0, max).join('');
+/** A board's, area's or new card's name: one line, trimmed, at most NAME_MAX characters. */
+const worldName = (s: string): string => oneLine(s.trim(), NAME_MAX).trim();
+const coord = (n: number): number => (Number.isFinite(n) ? Math.min(COORD_LIMIT, Math.max(-COORD_LIMIT, Math.round(n))) : 0);
+const worldRect = (r: Rect): Rect => ({ x: coord(r.x), y: coord(r.y), w: Math.max(0, coord(r.w)), h: Math.max(0, coord(r.h)) });
+/**
+ * A line set to `label` and `gone` now, by the rule of setReg: unchanged, the same line; changed,
+ * stamped now or 1 ms after its own time. A line not there is a removed one at EPOCH.
+ */
+function withLine(prev: LineRec | undefined, label: string, gone: boolean): LineRec {
+  const r = setReg({ v: { label: prev?.label ?? '', gone: prev?.gone ?? true }, at: prev?.at ?? EPOCH }, { label, gone });
+  return { label: r.v.label, gone: r.v.gone, at: r.at, ...(prev?.extra ? { extra: prev.extra } : {}) };
 }
 
 /** An item removed from the trash on another device, whose text this device kept as a version (F6). */
@@ -505,7 +589,7 @@ export class ProjectStore {
       return result;
     } catch (e) {
       const inner = (e as { inner?: unknown }).inner;
-      throw inner instanceof NotFoundError || inner instanceof CellTooLongError || inner instanceof NoteExistsError || inner instanceof BookPicturesFullError
+      throw inner instanceof NotFoundError || inner instanceof NotInTrashError || inner instanceof CellTooLongError || inner instanceof NoteExistsError || inner instanceof BookPicturesFullError
         ? inner
         : e;
     }
@@ -1443,7 +1527,7 @@ export class ProjectStore {
   /** Keeps `row`'s text before the writer's write replaces its body with `nextBody`, when the rule asks for it. Never throws. */
   private async keepBeforeWrite(projectId: string, row: FileRow, nextBody: string, reason: WriteOptions['keep'], save?: SaveBudget): Promise<void> {
     if (bodyOf(row.text) === nextBody) return; // a card change: nothing is replaced
-    const itemId = parsePath(row.path)?.id;
+    const itemId = parsePath(row.path)?.id ?? cardIdOf(row.path);
     if (!itemId) return;
     const at = new Date();
     try {
@@ -1491,18 +1575,19 @@ export class ProjectStore {
   }
 
   /**
-   * Brings back the text of an earlier version of a scene, note page or entry that is in the book
+   * Brings back the text of an earlier version of a scene, note page, entry or card that is in the book
    * (F14): the version's text under the card as it is now (title, synopsis, labels, status stay).
    * The current text is kept as a version first (`restore`), whatever the ten minutes say.
    * Resolves which file it was and whether its text changed; null, changing nothing, when the
    * version is gone, is another book's or project.json's, or its item is not in the book (it is in
    * the trash, or gone). The caller flushes unsaved edits first and reloads the editor (F16).
    */
-  async restoreVersion(projectId: string, versionId: string): Promise<{ kind: 'scene' | 'bible'; id: string; changed: boolean } | null> {
+  async restoreVersion(projectId: string, versionId: string): Promise<{ kind: 'scene' | 'bible' | 'card'; id: string; changed: boolean } | null> {
     const got = await this.history.readVersion(versionId);
     if (!got || got.version.projectId !== projectId) return null;
     const id = got.version.itemId;
     const body = bodyOf(got.text);
+    if (isCardTextPath(got.version.path)) return this.restoreCardVersion(projectId, id, body);
     const scene = await this.sceneRow(projectId, id);
     const entry = scene ? undefined : parsePath(biblePath(id))?.id === id ? await this.db.files.get([projectId, biblePath(id)]) : undefined;
     const row = scene ?? entry;
@@ -1523,6 +1608,33 @@ export class ProjectStore {
       throw e;
     }
     return { kind, id, changed: true };
+  }
+
+  /**
+   * restoreVersion for a card of Rule the World: the version's text under the card's title as it
+   * is now, the current text kept first (`restore`). Null, changing nothing, for a card that is not
+   * on the screen (in the trash, on a board in the trash, or not placed): as a scene in the trash.
+   */
+  private async restoreCardVersion(projectId: string, id: string, body: string): Promise<{ kind: 'card'; id: string; changed: boolean } | null> {
+    const world = buildWorld(await this.worldFiles(projectId));
+    const card = world.cards.get(id);
+    if (!card || !isLive(world, card)) return null;
+    const path = cardTextPath(id);
+    const row = await this.db.files.get([projectId, path]);
+    if (!row) return null;
+    if (bodyOf(row.text) === body) return { kind: 'card', id, changed: false };
+    const updated = now();
+    const next = (current: FileRow) => {
+      const { meta } = parseCardFile(current.text);
+      return { text: serializeCardFile({ ...meta, id, updated }, body), body, updated };
+    };
+    try {
+      await this.writeKept(projectId, () => this.db.files.get([projectId, path]), next, 'restore', `Card ${id} not found`);
+    } catch (e) {
+      if (e instanceof NotFoundError) return null;
+      throw e;
+    }
+    return { kind: 'card', id, changed: true };
   }
 
   // ---- Find and replace (step 8, T5; preflight F43–F46): the store's part. ----
@@ -1735,12 +1847,18 @@ export class ProjectStore {
 
   /** Whether any file of the book carries this id: the scene, the entry, or a trash copy. Reads the files table only. */
   private async itemPresent(projectId: string, id: string): Promise<boolean> {
-    for (const path of [...scenePaths(id), biblePath(id), ...trashPaths(id)]) if (await this.db.files.get([projectId, path])) return true;
+    for (const path of [...scenePaths(id), biblePath(id), ...trashPaths(id), cardTextPath(id)]) if (await this.db.files.get([projectId, path])) return true;
     return false;
   }
 
   /** A text file of the trash as it is (the Trash screen's `View`), or null when it is not there. Reads only; throws NotInTrashError for any other path. */
   async readTrashText(projectId: string, path: string): Promise<string | null> {
+    const card = cardIdOf(path);
+    if (card !== null) {
+      // A card's text, while the card is listed in the trash.
+      const state = await this.worldState(projectId);
+      return this.worldTrash(state).cards.some((c) => c.id === card) ? (state.texts.get(card) ?? null) : null;
+    }
     if (!textTrashOf(path)) throw new NotInTrashError(path);
     return (await this.db.files.get([projectId, path]))?.text ?? null;
   }
@@ -1776,6 +1894,8 @@ export class ProjectStore {
     } catch (e) {
       console.error(e); // the picture database is out of reach: the text list stands
     }
+    // Rule the World: cards and boards in the trash (their time is the `bin` register's).
+    items.push(...(await this.worldTrashItems(projectId)));
     const order = (a: TrashItem, b: TrashItem) =>
       a.trashedAt === b.trashedAt ? a.path.localeCompare(b.path) : a.trashedAt === null ? 1 : b.trashedAt === null ? -1 : a.trashedAt < b.trashedAt ? 1 : -1;
     return items.sort(order);
@@ -1798,6 +1918,10 @@ export class ProjectStore {
   async restoreFromTrash(projectId: string, path: string): Promise<TrashRestore> {
     const { db } = this;
     if (isPictureTrash(path)) return this.restorePicture(projectId, path);
+    const card = cardIdOf(path);
+    if (card !== null) return this.restoreCard(projectId, card);
+    const board = boardIdOf(path);
+    if (board !== null) return this.restoreBoard(projectId, board);
     const p = textTrashOf(path);
     if (!p) throw new NotInTrashError(path);
     let record: TrashedRow | undefined;
@@ -1901,6 +2025,13 @@ export class ProjectStore {
       await this.forgetTrashed(projectId, await this.removePicturesFromTrash(projectId, [path]));
       return;
     }
+    const card = cardIdOf(path);
+    const board = boardIdOf(path);
+    if (card !== null || board !== null) {
+      const { cards } = await this.removeWorldFromTrash(projectId, { cards: card === null ? [] : [card], boards: board === null ? [] : [board] });
+      await this.clearCardsHistory(projectId, cards);
+      return;
+    }
     if (!textTrashOf(path)) throw new NotInTrashError(path);
     const { gone, orphans } = await this.removeFromTrash(projectId, [path]);
     await this.forgetTrashed(projectId, gone);
@@ -1917,17 +2048,26 @@ export class ProjectStore {
    */
   async emptyTrash(projectId: string): Promise<{ removed: number }> {
     const { gone, orphans } = await this.removeFromTrash(projectId, null);
-    let pictures: string[] = [];
     let failed: { error: unknown } | null = null;
+    // The world and the pictures are each tried on their own: whatever went before a failure still
+    // leaves History below, and the first failure is reported after.
+    let world: { removed: number; cards: string[] } = { removed: 0, cards: [] };
     try {
-      pictures = await this.removePicturesFromTrash(projectId, null);
+      world = await this.removeWorldFromTrash(projectId, null);
     } catch (error) {
       failed = { error };
     }
+    let pictures: string[] = [];
+    try {
+      pictures = await this.removePicturesFromTrash(projectId, null);
+    } catch (error) {
+      failed ??= { error };
+    }
     await this.forgetTrashed(projectId, [...gone, ...pictures]);
     for (const itemId of orphans) await this.history.clearHistory(projectId, itemId);
+    await this.clearCardsHistory(projectId, world.cards);
     if (failed) throw failed.error;
-    return { removed: gone.length + pictures.length };
+    return { removed: gone.length + world.removed + pictures.length };
   }
 
   /**
@@ -2149,17 +2289,44 @@ export class ProjectStore {
   }
 
   /**
+   * A card's text file (world/<id>.md) whose card was deleted for good on another device (Rule the
+   * World, Task 2): its text is kept as a `remote-delete` version, then the file is removed here.
+   * Refuses (false, the file stays) as applyTrashRemoved does: a file that is dirty, was never
+   * synced or changed since `expectedLocalRev`, and one whose text could not be kept. A card with
+   * no text has nothing to keep and goes. True when the file is gone. Throws for any other path.
+   */
+  async applyCardRemoved(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
+    const { db } = this;
+    if (!isCardTextPath(path)) throw new Error(`Not a card's text file: ${JSON.stringify(path)}`);
+    const seen = await db.files.get([projectId, path]);
+    if (!seen) return true;
+    if (seen.dirty || seen.remoteRev === null || seen.localRev !== expectedLocalRev) return false;
+    const blank = bodyOf(seen.text).trim() === '';
+    const version = await this.keepText(projectId, seen, 'remote-delete');
+    if (!version && !blank) return false;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (!row) return true;
+      if (row.dirty || row.localRev !== expectedLocalRev) return false;
+      await db.files.delete([projectId, path]);
+      return true;
+    });
+  }
+
+  /**
    * The items removed from the trash on another device whose text this device kept (F6): those
    * with a `remote-delete` version and no file of the book, live or in the trash, under their id.
-   * Newest removal first.
+   * Newest removal first. A card of the world deleted for good on another device is one too, when
+   * its text file is not here (kind `card`).
    */
   async removedFromTrash(projectId: string): Promise<RemovedItem[]> {
-    const present = new Set((await this.filePaths(projectId)).flatMap((path) => parsePath(path)?.id ?? []));
+    const present = new Set((await this.filePaths(projectId)).flatMap((path) => parsePath(path)?.id ?? cardIdOf(path) ?? []));
     const out: RemovedItem[] = [];
     for (const v of await this.history.listRemoved(projectId, present)) {
       const got = await this.history.readVersion(v.id);
       if (!got) continue;
-      out.push({ itemId: v.itemId, versionId: v.id, title: v.title, kind: trashKindOf(v.path, got.text), removedAt: v.at, words: v.words, bytes: v.bytes });
+      const kind = isCardTextPath(v.path) ? 'card' : trashKindOf(v.path, got.text);
+      out.push({ itemId: v.itemId, versionId: v.id, title: v.title, kind, removedAt: v.at, words: v.words, bytes: v.bytes });
     }
     return out;
   }
@@ -2175,6 +2342,7 @@ export class ProjectStore {
     const { db } = this;
     const got = await this.history.readVersion(versionId);
     if (!got || got.version.projectId !== projectId) return null;
+    if (isCardTextPath(got.version.path)) return this.restoreRemovedCard(projectId, got.version.itemId, got.text);
     const from = parsePath(got.version.path);
     if (!from) return null;
     const kind = from.area === 'bible' || (from.area === 'trash' && trashHolds(got.version.path, got.text) === 'bible') ? 'bible' : 'scene';
@@ -2205,12 +2373,41 @@ export class ProjectStore {
   }
 
   /**
+   * `Restore as new` for a card deleted for good on another device: its kept text comes back as a
+   * new Idea card under a new id, by restoreCard's rule for a board that is gone (the first board in
+   * free space, else a new board `Restored cards`), and takes the card's earlier versions with it.
+   */
+  private async restoreRemovedCard(projectId: string, itemId: string, text: string): Promise<TrashRestore | null> {
+    const id = newId();
+    const restored = await this.tx('rw', this.worldTables, async (): Promise<TrashRestore | null> => {
+      if (await this.itemPresent(projectId, itemId)) return null;
+      const { meta, body } = parseCardFile(text);
+      const at = new Date();
+      const { world } = await this.worldState(projectId);
+      const to = await this.fallbackBoard(projectId, world);
+      await this.putFile(projectId, cardTextPath(id), serializeCardFile({ ...meta, id, updated: at.toISOString() }, body));
+      const p = newPlacing(id, to.boardId, at);
+      await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value: { ...p, place: { v: to.spot, at: p.place.at } } }));
+      await this.db.projects.update(projectId, { updated: at.toISOString() });
+      return { kind: 'card', id, restoredTo: cardTextPath(id), title: meta.title, where: to.where, folderId: null, folderTitle: null, asNew: true, boardId: to.boardId, boardTitle: to.boardTitle };
+    });
+    if (!restored) return null;
+    try {
+      await this.history.moveItem(projectId, itemId, id);
+    } catch (e) {
+      console.error(e); // the card is back; it is still listed as removed until its versions can be moved or deleted
+    }
+    return restored;
+  }
+
+  /**
    * `Clear history` in Settings for a whole book (F33, I1): every version and earlier replace of
    * the book, except the version that lists each item removed from the trash on another device:
    * that may be the only copy of its text, and leaves only by that list's own `Delete for good`
    * (or with the book). Resolves to how many it spared.
    */
   async clearBookHistory(projectId: string): Promise<{ spared: number }> {
+    // A card deleted for good on another device is listed there too, so its kept text is spared (Rule the World).
     const spare = new Set((await this.removedFromTrash(projectId)).map((r) => r.versionId));
     await this.history.clearHistory(projectId, undefined, spare);
     return { spared: spare.size };
@@ -2227,6 +2424,690 @@ export class ProjectStore {
     if (!(await this.history.listVersions(projectId, itemId)).some((v) => v.reason === 'remote-delete')) throw new Error(`${itemId} is not listed as removed from the trash on another device`);
     await this.history.clearHistory(projectId, itemId);
     await this.forgetTrashed(projectId, trashPaths(itemId));
+  }
+
+  // ---- Rule the World (Task 3): boards, cards, lines, areas, the trash, merging and moving. ----
+
+  /** Every file under world/ of the book: cards' text, placings and boards (a key range, no path literal). */
+  async worldFiles(projectId: string): Promise<{ path: string; text: string }[]> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${WORLD_FOLDER}/`], [projectId, `${WORLD_FOLDER}/\uffff`])
+      .toArray();
+    return rows.map(({ path, text }) => ({ path, text }));
+  }
+
+  /** The world as it is stored, with the records that could be read (boards deleted for good among them) and the cards' texts. */
+  private async worldState(projectId: string): Promise<WorldState> {
+    const files = await this.worldFiles(projectId);
+    const placings = new Map<string, Placing>();
+    const boards = new Map<string, BoardFile>();
+    const texts = new Map<string, string>();
+    for (const f of files) {
+      const card = cardIdOf(f.path);
+      if (card !== null) {
+        texts.set(card, f.text);
+        continue;
+      }
+      const r = parseWorldRecord(f.path, f.text);
+      if (r === null || r === 'newer') continue;
+      if (r.kind === 'placing') placings.set(r.value.card, r.value);
+      else boards.set(r.value.board, r.value);
+    }
+    return { world: buildWorld(files), placings, boards, texts };
+  }
+
+  /**
+   * Read-modify-write of a card's placing inside the caller's transaction: read again, changed by
+   * `change` (with setReg), written through putFile only when it serialises otherwise than what is
+   * stored. A card with text and no placing yet gets one whose registers are all at EPOCH, so that
+   * only what `change` sets can beat a real placing arriving later (Review Focus 1). Resolves true
+   * when written, false when nothing changed, null when there is no placing to change (none and no
+   * text, or one this version cannot read or must not write).
+   */
+  private async updatePlacing(projectId: string, cardId: string, change: (p: Placing) => Placing): Promise<boolean | null> {
+    const path = cardPlacingPath(cardId);
+    const row = await this.db.files.get([projectId, path]);
+    let base: Placing;
+    if (row) {
+      const r = parseWorldRecord(path, row.text);
+      if (r === null || r === 'newer' || r.kind !== 'placing') return null;
+      base = r.value;
+    } else {
+      if (!(await this.db.files.get([projectId, cardTextPath(cardId)]))) return null;
+      base = newPlacing(cardId, '', new Date(EPOCH));
+    }
+    const text = serializeWorldRecord({ kind: 'placing', value: change(base) });
+    if (row?.text === text) return false;
+    if (!row && text === serializeWorldRecord({ kind: 'placing', value: base })) return false;
+    await this.putFile(projectId, path, text);
+    return true;
+  }
+
+  /** As updatePlacing, for a board file: null when it is not here or cannot be read. */
+  private async updateBoardFile(projectId: string, boardId: string, change: (b: BoardFile) => BoardFile): Promise<boolean | null> {
+    const path = boardFilePath(boardId);
+    const row = await this.db.files.get([projectId, path]);
+    if (!row) return null;
+    const r = parseWorldRecord(path, row.text);
+    if (r === null || r === 'newer' || r.kind !== 'board') return null;
+    const text = serializeWorldRecord({ kind: 'board', value: change(r.value) });
+    if (row.text === text) return false;
+    await this.putFile(projectId, path, text);
+    return true;
+  }
+
+  /** The tables every world write runs over. */
+  private get worldTables(): Table[] {
+    return [this.db.projects, this.db.files, this.db.sceneIndex, this.db.tombstones];
+  }
+
+  /** A new board file, last in the order; inside the caller's transaction. */
+  private async putNewBoard(projectId: string, world: World, name: string): Promise<string> {
+    const id = newId();
+    const orders = [...world.boards, ...world.trashedBoards].map((b) => b.order);
+    const order = orders.length ? Math.floor(Math.max(...orders)) + 1 : 1;
+    await this.putFile(projectId, boardFilePath(id), serializeWorldRecord({ kind: 'board', value: newBoardFile(id, worldName(name) || UNTITLED_BOARD, order, new Date()) }));
+    return id;
+  }
+
+  /** A new board, last in the order; an empty name is `Untitled board`. NotFoundError for a book that is not here. */
+  async createBoard(projectId: string, name: string): Promise<string> {
+    return this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      return this.putNewBoard(projectId, (await this.worldState(projectId)).world, name);
+    });
+  }
+
+  /** Renames or reorders a board. False when the board is not here or cannot be read. */
+  async changeBoard(projectId: string, boardId: string, change: { name?: string; order?: number }): Promise<boolean> {
+    return this.tx('rw', this.worldTables, async () => {
+      const done = await this.updateBoardFile(projectId, boardId, (b) => {
+        let next = b;
+        if (change.name !== undefined) next = { ...next, name: setReg(next.name, worldName(change.name) || UNTITLED_BOARD) };
+        if (change.order !== undefined && Number.isFinite(change.order)) next = { ...next, order: setReg(next.order, change.order) };
+        return next;
+      });
+      return done !== null;
+    });
+  }
+
+  /**
+   * Names, moves, resizes or removes an area of a board; makes it when new. False when the board is
+   * not here or cannot be read, or `areaId` is no app id. With `was` (an undo or a redo), false,
+   * changing nothing, when the area is not there or its place and size are not `was` (a newer change).
+   * With `wasArea`, false, changing nothing, unless the area is there with that name, place and size,
+   * gone or not as it says (an undo or redo of drawing or deleting it, which may find it gone).
+   */
+  async setArea(
+    projectId: string,
+    boardId: string,
+    areaId: string,
+    change: { name?: string; rect?: Rect; gone?: boolean; was?: Rect; wasArea?: { name: string; rect: Rect; gone: boolean } },
+  ): Promise<boolean> {
+    if (!isAppId(areaId)) return false;
+    return this.tx('rw', this.worldTables, async () => {
+      let other = false;
+      const done = await this.updateBoardFile(projectId, boardId, (b) => {
+        const at = new Date(EPOCH).toISOString();
+        const prev = b.areas[areaId];
+        if (change.was !== undefined) {
+          const w = worldRect(change.was);
+          const r = prev?.rect.v;
+          if (!prev || prev.gone.v || !r || r.x !== w.x || r.y !== w.y || r.w !== w.w || r.h !== w.h) {
+            other = true;
+            return b;
+          }
+        }
+        if (change.wasArea !== undefined) {
+          const w = worldRect(change.wasArea.rect);
+          const r = prev?.rect.v;
+          const same = !!prev && !!r && prev.gone.v === change.wasArea.gone && prev.name.v === worldName(change.wasArea.name) && r.x === w.x && r.y === w.y && r.w === w.w && r.h === w.h;
+          if (!same) {
+            other = true;
+            return b;
+          }
+        }
+        if (!prev && change.gone === true) return b; // no area to remove: nothing is written
+        let area: AreaRec = prev ?? { name: { v: '', at }, rect: { v: { x: 0, y: 0, w: 0, h: 0 }, at }, gone: { v: true, at } };
+        if (!prev) area = { ...area, gone: setReg(area.gone, false) };
+        if (change.name !== undefined) area = { ...area, name: setReg(area.name, worldName(change.name)) };
+        if (change.rect !== undefined) area = { ...area, rect: setReg(area.rect, worldRect(change.rect)) };
+        if (change.gone !== undefined) area = { ...area, gone: setReg(area.gone, change.gone) };
+        return { ...b, areas: { ...b.areas, [areaId]: area } };
+      });
+      return done !== null && !other;
+    });
+  }
+
+  /** A new card on a live board: its text file and its placing. NotFoundError when the board is not here or not live. */
+  async createCard(
+    projectId: string,
+    input: { boardId: string; title: string; body?: string; x: number; y: number; width?: CardWidth; state?: CardState },
+  ): Promise<string> {
+    const id = newId();
+    await this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const { world } = await this.worldState(projectId);
+      if (!world.boards.some((b) => b.id === input.boardId)) throw new NotFoundError(`Board ${input.boardId} not found`);
+      const at = new Date();
+      const meta: CardMeta = { id, title: worldName(input.title), updated: at.toISOString() };
+      await this.putFile(projectId, cardTextPath(id), serializeCardFile(meta, input.body ?? ''));
+      const p = newPlacing(id, input.boardId, at);
+      const value: Placing = {
+        ...p,
+        place: { v: { x: coord(input.x), y: coord(input.y) }, at: p.place.at },
+        width: { v: input.width ?? 'm', at: p.width.at },
+        state: { v: input.state ?? 'idea', at: p.state.at },
+      };
+      await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value }));
+    });
+    return id;
+  }
+
+  /** A card's title and text. NotFoundError when its text file is not here. */
+  async readCard(projectId: string, id: string): Promise<{ meta: CardMeta; body: string }> {
+    const row = await this.db.files.get([projectId, cardTextPath(id)]);
+    if (!row) throw new NotFoundError(`Card ${id} not found`);
+    const parsed = parseCardFile(row.text);
+    parsed.meta.id = id; // the file name is the id, whatever the front matter says
+    return parsed;
+  }
+
+  /**
+   * Writes a card's title and text, as writeBibleEntry does: refuses a card whose text file is gone
+   * (deleted for good, or removed by sync), so a late autosave cannot bring it back, and keeps the
+   * stored text in History by the rule `options.keep` names. The title is made one line of at most
+   * 200 characters (not trimmed: the writer may be typing a space).
+   */
+  async writeCard(projectId: string, meta: CardMeta, body: string, options: WriteOptions = {}): Promise<void> {
+    const stamped: CardMeta = { ...meta, title: oneLine(meta.title, NAME_MAX), updated: now() };
+    const text = serializeCardFile(stamped, body);
+    const find = () => this.db.files.get([projectId, cardTextPath(meta.id)]);
+    await this.writeKept(projectId, find, () => ({ text, body, updated: stamped.updated }), options.keep, `Card ${meta.id} not found`);
+  }
+
+  /**
+   * Moves, resizes, re-states or links cards to Sideworld, each card's placing in one write, all in
+   * one transaction. A value this version could not write back (a board or entry id of another
+   * shape) is left out. With `onBoard`, a card no longer on that board, or in the trash (a sync pass
+   * moved it while the writer dragged it there), is left as it is. Resolves how many placings were written.
+   */
+  async placeCards(projectId: string, changes: CardChange[]): Promise<number> {
+    return (await this.placeCardsChecked(projectId, changes)).written;
+  }
+
+  /**
+   * placeCards, also saying how many cards were left as they are because they were not as expected:
+   * not here, off `onBoard` or in the trash, or with a value other than `was` names (an undo or a redo
+   * applies only to what its step wrote, never over a newer change from another device).
+   */
+  async placeCardsChecked(projectId: string, changes: CardChange[]): Promise<{ written: number; skipped: number; skippedIds: string[] }> {
+    return this.tx('rw', this.worldTables, async () => {
+      let written = 0;
+      let skipped = 0;
+      const skippedIds: string[] = [];
+      for (const c of changes) {
+        let ok = true;
+        const done = await this.updatePlacing(projectId, c.id, (p) => {
+          const w = c.was;
+          const differs =
+            !!w &&
+            ((w.boardId !== undefined && p.board.v !== w.boardId) ||
+              (w.x !== undefined && p.place.v.x !== coord(w.x)) ||
+              (w.y !== undefined && p.place.v.y !== coord(w.y)) ||
+              (w.width !== undefined && p.width.v !== w.width) ||
+              (w.state !== undefined && p.state.v !== w.state));
+          if ((c.onBoard !== undefined && (p.board.v !== c.onBoard || p.bin.v !== 'no')) || differs) {
+            ok = false;
+            return p;
+          }
+          let next = p;
+          if (c.boardId !== undefined && isAppId(c.boardId)) next = { ...next, board: setReg(next.board, c.boardId) };
+          if (c.x !== undefined || c.y !== undefined) next = { ...next, place: setReg(next.place, { x: coord(c.x ?? next.place.v.x), y: coord(c.y ?? next.place.v.y) }) };
+          if (c.width !== undefined) next = { ...next, width: setReg(next.width, c.width) };
+          if (c.state !== undefined) next = { ...next, state: setReg(next.state, c.state) };
+          if (c.sideworld !== undefined && (c.sideworld === null || ENTRY_REF.test(c.sideworld))) next = { ...next, sideworld: setReg(next.sideworld, c.sideworld) };
+          return next;
+        });
+        if (done) written++;
+        if (done === null || !ok) {
+          skipped++;
+          skippedIds.push(c.id);
+        }
+      }
+      return { written, skipped, skippedIds };
+    });
+  }
+
+  /**
+   * Draws, relabels or removes the line from `from` to `to` (kept in `from`'s placing, keyed by
+   * `to`: at most one in each direction). A label is one line of at most 40 characters. With no
+   * `gone`, the line is there afterwards. 'no-card' when either card has no text file, the two are
+   * one, or `from`'s placing cannot be changed. With `was` (the label of the line there now, null
+   * for no line), 'other', changing nothing, when the line is not so (an undo or redo never writes
+   * over a newer change).
+   */
+  async setLine(projectId: string, from: string, to: string, change: { label?: string; gone?: boolean; was?: string | null }): Promise<'set' | 'same' | 'no-card' | 'other'> {
+    if (from === to || !isAppId(from) || !isAppId(to)) return 'no-card';
+    return this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.files.get([projectId, cardTextPath(to)]))) return 'no-card';
+      let other = false;
+      const done = await this.updatePlacing(projectId, from, (p) => {
+        const prev = p.lines[to];
+        if (change.was !== undefined) {
+          const now = prev && !prev.gone ? prev.label : null;
+          const want = change.was === null ? null : oneLine(change.was, LABEL_MAX).trim();
+          if (now !== want) {
+            other = true;
+            return p;
+          }
+        }
+        const gone = change.gone ?? false;
+        if (!prev && gone) return p; // no line to remove
+        const label = change.label !== undefined ? oneLine(change.label, LABEL_MAX).trim() : (prev?.label ?? '');
+        return { ...p, lines: { ...p.lines, [to]: withLine(prev, label, gone) } };
+      });
+      return done === null ? 'no-card' : other ? 'other' : done ? 'set' : 'same';
+    });
+  }
+
+  /**
+   * Turns the line from `from` to `to` round, label and all. 'taken' (nothing changes) when a line
+   * the other way is there; 'no-line' when there is no line to turn; with `was`, 'other' when its
+   * label is not `was` (an undo or redo never writes over a newer change).
+   */
+  async flipLine(projectId: string, from: string, to: string, was?: string): Promise<'flipped' | 'taken' | 'no-line' | 'other'> {
+    return this.tx('rw', this.worldTables, async () => {
+      const { placings, texts } = await this.worldState(projectId);
+      const line = placings.get(from)?.lines[to];
+      if (!line || line.gone || !texts.has(to)) return 'no-line';
+      if (was !== undefined && line.label !== oneLine(was, LABEL_MAX).trim()) return 'other';
+      const back = placings.get(to)?.lines[from];
+      if (back && !back.gone) return 'taken';
+      if (!placings.has(to) && (await this.db.files.get([projectId, cardPlacingPath(to)]))) return 'no-line'; // a placing this version cannot write
+      await this.updatePlacing(projectId, to, (p) => ({ ...p, lines: { ...p.lines, [from]: withLine(p.lines[from], line.label, false) } }));
+      await this.updatePlacing(projectId, from, (p) => ({ ...p, lines: { ...p.lines, [to]: withLine(p.lines[to], line.label, true) } }));
+      return 'flipped';
+    });
+  }
+
+  /** Moves cards to the trash (`bin: trash`); a card already in it, or deleted for good, is left as it is. */
+  async trashCards(projectId: string, ids: string[]): Promise<void> {
+    await this.tx('rw', this.worldTables, async () => {
+      // A card with text and no placing yet starts from one at EPOCH, whose bin reads `no`: it is trashed too.
+      for (const id of ids) await this.updatePlacing(projectId, id, (p) => (p.bin.v === 'no' ? { ...p, bin: setReg(p.bin, 'trash') } : p));
+    });
+  }
+
+  /** Moves a board to the trash with its cards: the cards' placings do not change, so restoring the board brings them back as they were. */
+  async trashBoard(projectId: string, boardId: string): Promise<void> {
+    await this.tx('rw', this.worldTables, async () => {
+      await this.updateBoardFile(projectId, boardId, (b) => (b.bin.v === 'no' ? { ...b, bin: setReg(b.bin, 'trash') } : b));
+    });
+  }
+
+  /**
+   * The cards and boards the Trash screen lists. A card with text that is in the trash; one that
+   * reads deleted for good with its text here all the same (another device pushed its text back);
+   * one left on a board deleted for good (its text arrived after). A board in the trash, with the
+   * cards that went with it.
+   */
+  private worldTrash(state: WorldState): { cards: { id: string; at: string }[]; boards: { id: string; at: string; cards: string[] }[] } {
+    const { world, placings, boards } = state;
+    const cards: { id: string; at: string }[] = [];
+    for (const id of world.cards.keys()) {
+      const p = placings.get(id);
+      if (!p) continue;
+      if (p.bin.v !== 'no') cards.push({ id, at: p.bin.at });
+      else {
+        const b = boards.get(p.board.v);
+        if (b?.bin.v === 'gone') cards.push({ id, at: b.bin.at });
+      }
+    }
+    const trashed = [...boards.values()]
+      .filter((b) => b.bin.v === 'trash')
+      .map((b) => ({ id: b.board, at: b.bin.at, cards: [...placings.values()].filter((p) => p.board.v === b.board && p.bin.v === 'no').map((p) => p.card) }));
+    return { cards, boards: trashed };
+  }
+
+  /** The Trash screen's rows of the world. */
+  private async worldTrashItems(projectId: string): Promise<TrashItem[]> {
+    const state = await this.worldState(projectId);
+    const { cards, boards } = this.worldTrash(state);
+    const words = (id: string) => state.world.cards.get(id)?.words ?? 0;
+    const bytes = (id: string) => utf8Length(state.texts.get(id) ?? '');
+    const items: TrashItem[] = cards.map((c) => ({
+      path: cardTextPath(c.id),
+      id: c.id,
+      kind: 'card',
+      title: state.world.cards.get(c.id)!.title,
+      trashedAt: c.at,
+      words: words(c.id),
+      bytes: bytes(c.id),
+    }));
+    for (const b of boards) {
+      const held = b.cards.filter((id) => state.texts.has(id));
+      items.push({
+        path: boardFilePath(b.id),
+        id: b.id,
+        kind: 'board',
+        title: state.boards.get(b.id)!.name.v,
+        trashedAt: b.at,
+        words: held.reduce((n, id) => n + words(id), 0),
+        bytes: held.reduce((n, id) => n + bytes(id), 0),
+        cards: held.length,
+      });
+    }
+    return items;
+  }
+
+  /**
+   * Where a card goes when its own board is not there to go back to: the first board, in free
+   * space; with no board, a new board named `Restored cards`. Inside the caller's transaction.
+   */
+  private async fallbackBoard(projectId: string, world: World): Promise<{ boardId: string; boardTitle: string; where: 'other-board' | 'new-board'; spot: { x: number; y: number } }> {
+    const first = world.boards[0];
+    if (first) return { boardId: first.id, boardTitle: first.name, where: 'other-board', spot: freeSpot(world, first.id) };
+    const boardId = await this.putNewBoard(projectId, world, RESTORED_BOARD);
+    return { boardId, boardTitle: RESTORED_BOARD, where: 'new-board', spot: { x: FREE_GAP, y: FREE_GAP } };
+  }
+
+  /**
+   * Brings a card back from the trash: to its board when that board is live; otherwise to the first
+   * board in free space, or to a new board `Restored cards` (fallbackBoard). Its lines come back
+   * with it. NotInTrashError when the card is not listed in the trash.
+   */
+  async restoreCard(projectId: string, id: string): Promise<TrashRestore> {
+    return this.tx('rw', this.worldTables, async (): Promise<TrashRestore> => {
+      const state = await this.worldState(projectId);
+      if (!this.worldTrash(state).cards.some((c) => c.id === id)) throw new NotInTrashError(cardTextPath(id));
+      const card = state.world.cards.get(id)!;
+      const p = state.placings.get(id)!;
+      const own = state.world.boards.find((b) => b.id === p.board.v);
+      let to: { boardId: string; boardTitle: string; where: 'board' | 'other-board' | 'new-board' };
+      if (own) {
+        await this.updatePlacing(projectId, id, (q) => ({ ...q, bin: setReg(q.bin, 'no') }));
+        to = { boardId: own.id, boardTitle: own.name, where: 'board' };
+      } else {
+        const f = await this.fallbackBoard(projectId, state.world);
+        await this.updatePlacing(projectId, id, (q) => ({ ...q, board: setReg(q.board, f.boardId), place: setReg(q.place, f.spot), bin: setReg(q.bin, 'no') }));
+        to = { boardId: f.boardId, boardTitle: f.boardTitle, where: f.where };
+      }
+      const inTrash = to.where !== 'board' && state.world.trashedBoards.some((b) => b.id === p.board.v && b.bin === 'trash');
+      return { kind: 'card', id, restoredTo: cardTextPath(id), title: card.title, folderId: null, folderTitle: null, asNew: false, ...to, ...(inTrash ? { ownBoardInTrash: true } : {}) };
+    });
+  }
+
+  /** Brings a board back from the trash with its areas, its cards and their lines. NotInTrashError when it is not in the trash. */
+  async restoreBoard(projectId: string, boardId: string): Promise<TrashRestore> {
+    return this.tx('rw', this.worldTables, async (): Promise<TrashRestore> => {
+      const { boards } = await this.worldState(projectId);
+      const b = boards.get(boardId);
+      if (b?.bin.v !== 'trash') throw new NotInTrashError(boardFilePath(boardId));
+      await this.updateBoardFile(projectId, boardId, (x) => ({ ...x, bin: setReg(x.bin, 'no') }));
+      const title = b.name.v;
+      return { kind: 'board', id: boardId, restoredTo: boardFilePath(boardId), title, where: 'board', folderId: null, folderTitle: null, asNew: false, boardId, boardTitle: title };
+    });
+  }
+
+  /**
+   * Deletes cards and boards in the trash for good: `only` those, or all of them. A card: the
+   * tombstone first (when its text was ever pushed), then its text row, then `bin: gone` in its
+   * placing (which stays for ever, plan D3). A board: so for each card that went with it, then the
+   * board's `bin: gone`. NotInTrashError, changing nothing, when one named is not in the trash.
+   * Resolves how many rows of the trash went and the cards whose History the caller clears.
+   */
+  private async removeWorldFromTrash(projectId: string, only: { cards: string[]; boards: string[] } | null): Promise<{ removed: number; cards: string[] }> {
+    const { db } = this;
+    return this.tx('rw', this.worldTables, async () => {
+      const state = await this.worldState(projectId);
+      const listed = this.worldTrash(state);
+      if (only) {
+        for (const id of only.cards) if (!listed.cards.some((c) => c.id === id)) throw new NotInTrashError(cardTextPath(id));
+        for (const id of only.boards) if (!listed.boards.some((b) => b.id === id)) throw new NotInTrashError(boardFilePath(id));
+      }
+      const cards = only ? listed.cards.filter((c) => only.cards.includes(c.id)) : listed.cards;
+      const boards = only ? listed.boards.filter((b) => only.boards.includes(b.id)) : listed.boards;
+      const cleared: string[] = [];
+      const forGood = async (id: string) => {
+        const path = cardTextPath(id);
+        const row = await db.files.get([projectId, path]);
+        if (row) {
+          if (row.remoteRev != null) await db.tombstones.put({ projectId, path, remoteRev: row.remoteRev });
+          await db.files.delete([projectId, path]);
+        }
+        await this.updatePlacing(projectId, id, (p) => ({ ...p, bin: setReg(p.bin, 'gone') }));
+        cleared.push(id);
+      };
+      for (const c of cards) await forGood(c.id);
+      for (const b of boards) {
+        for (const id of b.cards) await forGood(id);
+        await this.updateBoardFile(projectId, b.id, (x) => ({ ...x, bin: setReg(x.bin, 'gone') }));
+      }
+      if (cards.length || boards.length) await db.projects.update(projectId, { updated: now() });
+      return { removed: cards.length + boards.length, cards: cleared };
+    });
+  }
+
+  /** Clears the History of cards deleted for good. Rejects when it could not (their text is gone by then). */
+  private async clearCardsHistory(projectId: string, ids: string[]): Promise<void> {
+    for (const id of ids) await this.history.clearHistory(projectId, id);
+  }
+
+  /**
+   * Merges board `fromId` into `intoId`: every card of `from` goes onto `into` together, the
+   * offsets between them kept, inside a new area named after `from` placed in free space (D5); the
+   * area is the cards' bounding box (each CARD_W wide, CARD_MAX_H tall) with 40 px on every side and
+   * 40 more on top. Lines are kept. `from` reads `bin: gone`. Null, changing nothing, when the two
+   * are one, either is not here or not live.
+   */
+  async mergeBoards(projectId: string, fromId: string, intoId: string): Promise<MergeUndo | null> {
+    if (fromId === intoId) return null;
+    return this.tx('rw', this.worldTables, async () => {
+      const { world, placings } = await this.worldState(projectId);
+      const from = world.boards.find((b) => b.id === fromId);
+      if (!from || !world.boards.some((b) => b.id === intoId)) return null;
+      // Chosen from the placings, not the texts: a card whose text has not arrived yet goes too (Review Focus 1).
+      const cards = [...placings.values()]
+        .filter((p) => p.board.v === fromId && p.bin.v === 'no')
+        .map((p) => ({ id: p.card, x: p.place.v.x, y: p.place.v.y, width: p.width.v }));
+      const undo: MergeUndo = { fromId, intoId, areaId: '', cards: cards.map((c) => ({ id: c.id, x: c.x, y: c.y })) };
+      if (cards.length) {
+        const spot = freeSpot(world, intoId);
+        const minX = Math.min(...cards.map((c) => c.x));
+        const minY = Math.min(...cards.map((c) => c.y));
+        const maxX = Math.max(...cards.map((c) => c.x + CARD_W[c.width]));
+        const maxY = Math.max(...cards.map((c) => c.y + CARD_MAX_H));
+        const pad = 40;
+        undo.areaId = newId();
+        const rect = worldRect({ x: spot.x, y: spot.y, w: maxX - minX + 2 * pad, h: maxY - minY + 3 * pad });
+        const at = new Date().toISOString();
+        const area: AreaRec = { name: { v: from.name, at }, rect: { v: rect, at }, gone: { v: false, at } };
+        await this.updateBoardFile(projectId, intoId, (b) => ({ ...b, areas: { ...b.areas, [undo.areaId]: area } }));
+        undo.to = [];
+        for (const c of cards) {
+          const place = { x: coord(spot.x + pad + c.x - minX), y: coord(spot.y + 2 * pad + c.y - minY) };
+          await this.updatePlacing(projectId, c.id, (p) => ({ ...p, board: setReg(p.board, intoId), place: setReg(p.place, place) }));
+          undo.to.push({ id: c.id, ...place });
+        }
+      }
+      await this.updateBoardFile(projectId, fromId, (b) => ({ ...b, bin: setReg(b.bin, 'gone') }));
+      return undo;
+    });
+  }
+
+  /**
+   * Undoes a merge: each card still on `into` where the merge put it, and not in the trash, goes
+   * back to `from` at its old place (one moved or trashed since, here or on another device, stays
+   * where it is now); the area is removed and the board comes back. Resolves how many cards went
+   * back and how many were left where they are.
+   */
+  async undoMerge(projectId: string, undo: MergeUndo): Promise<{ back: number; left: number }> {
+    return this.tx('rw', this.worldTables, async () => {
+      let back = 0;
+      for (const c of undo.cards) {
+        const to = undo.to?.find((t) => t.id === c.id);
+        let moved = false;
+        await this.updatePlacing(projectId, c.id, (p) => {
+          if (p.board.v !== undo.intoId || p.bin.v !== 'no' || (to && (p.place.v.x !== to.x || p.place.v.y !== to.y))) return p;
+          moved = true;
+          return { ...p, board: setReg(p.board, undo.fromId), place: setReg(p.place, { x: coord(c.x), y: coord(c.y) }) };
+        });
+        if (moved) back++;
+      }
+      if (undo.areaId) {
+        await this.updateBoardFile(projectId, undo.intoId, (b) => {
+          const a = b.areas[undo.areaId];
+          return a ? { ...b, areas: { ...b.areas, [undo.areaId]: { ...a, gone: setReg(a.gone, true) } } } : b;
+        });
+      }
+      await this.updateBoardFile(projectId, undo.fromId, (b) => ({ ...b, bin: setReg(b.bin, 'no') }));
+      return { back, left: undo.cards.length - back };
+    });
+  }
+
+  /**
+   * Puts a card on another live board, in free space (D5); its lines are kept. Resolves its place
+   * there, or false when the card or the board is not there. With `was` (a redo), false, changing
+   * nothing, when the card is not on that board at that place (a newer change).
+   */
+  async moveCardToBoard(projectId: string, id: string, boardId: string, was?: { boardId: string; x: number; y: number }): Promise<{ x: number; y: number } | false> {
+    return this.tx('rw', this.worldTables, async () => {
+      const { world } = await this.worldState(projectId);
+      const card = world.cards.get(id);
+      if (!card || !world.boards.some((b) => b.id === boardId)) return false;
+      if (was && (card.bin !== 'no' || card.boardId !== was.boardId || card.x !== coord(was.x) || card.y !== coord(was.y))) return false;
+      if (card.boardId === boardId) return { x: card.x, y: card.y };
+      const spot = freeSpot(world, boardId);
+      const done = await this.updatePlacing(projectId, id, (p) => ({ ...p, board: setReg(p.board, boardId), place: setReg(p.place, spot) }));
+      return done === null ? false : { x: spot.x, y: spot.y };
+    });
+  }
+
+  /**
+   * Import a document (Task 8): new boards, last in the order in the order given, each with its
+   * cards laid out from (80, 80) in the grid (gridFrom) in the order given, width `m`, all of the
+   * board's chosen state; nothing linked. One transaction; never changes an existing file.
+   * Resolves the new boards' ids. NotFoundError for a book that is not here.
+   */
+  async importWorld(projectId: string, boards: { name: string; state: CardState; cards: { title: string; body: string }[] }[]): Promise<string[]> {
+    return this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const { world } = await this.worldState(projectId);
+      const orders = [...world.boards, ...world.trashedBoards].map((b) => b.order);
+      const first = orders.length ? Math.floor(Math.max(...orders)) + 1 : 1;
+      const at = new Date();
+      const ids: string[] = [];
+      for (const [i, board] of boards.entries()) {
+        const boardId = newId();
+        await this.putFile(projectId, boardFilePath(boardId), serializeWorldRecord({ kind: 'board', value: newBoardFile(boardId, worldName(board.name) || UNTITLED_BOARD, first + i, at) }));
+        const spots = gridFrom({ x: FREE_GAP, y: FREE_GAP }, board.cards.length);
+        for (const [j, card] of board.cards.entries()) {
+          const id = newId();
+          await this.putFile(projectId, cardTextPath(id), serializeCardFile({ id, title: worldName(card.title), updated: at.toISOString() }, card.body));
+          const p = newPlacing(id, boardId, at);
+          const value: Placing = { ...p, place: { v: spots[j]!, at: p.place.at }, width: { v: 'm', at: p.width.at }, state: { v: board.state, at: p.state.at } };
+          await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value }));
+        }
+        ids.push(boardId);
+      }
+      return ids;
+    });
+  }
+
+  /** The words of the cards on the screen: not in the trash, on a live board. */
+  async worldWordCount(projectId: string): Promise<number> {
+    const world = buildWorld(await this.worldFiles(projectId));
+    let n = 0;
+    for (const c of world.cards.values()) if (isLive(world, c)) n += c.words;
+    return n;
+  }
+
+  /**
+   * Keeps `text`, another copy of the card at `path` (a Google Drive duplicate), as a new card in
+   * the trash titled "<title> (<side>)", on the card's board, unless a card already holds the same
+   * words under that title or its own. Never changes an existing file.
+   */
+  async keepCardCopy(projectId: string, path: string, text: string, side: 'duplicate in Google Drive'): Promise<void> {
+    const of = cardIdOf(path);
+    if (of === null) throw new Error(`Not a card's text file: ${JSON.stringify(path)}`);
+    await this.tx('rw', this.worldTables, async () => {
+      const { meta, body } = parseCardFile(text);
+      const title = oneLine(`${meta.title} (${side})`, NAME_MAX);
+      const state = await this.worldState(projectId);
+      for (const c of state.world.cards.values()) if (c.body === body && (c.title === meta.title || c.title === title)) return;
+      await this.addCardCopy(projectId, of, text, side, 'trash');
+    });
+  }
+
+  /**
+   * Adds `text`, another version of card `of`'s text, as a new card titled "<title> (<side>)" on
+   * `of`'s board: in the trash, in free space (`trash`), or on the board beside `of` at
+   * x + CARD_W[width] + 40, the same width (`beside`). Never changes an existing file. Runs inside
+   * the caller's transaction over the world's tables; resolves the new card's id.
+   */
+  private async addCardCopy(projectId: string, of: string, text: string, side: string, where: 'trash' | 'beside'): Promise<string> {
+    const { meta, body } = parseCardFile(text);
+    const state = await this.worldState(projectId);
+    const own = state.placings.get(of);
+    const boardId = own?.board.v ?? '';
+    const id = newId();
+    const at = new Date();
+    await this.putFile(projectId, cardTextPath(id), serializeCardFile({ ...meta, id, title: oneLine(`${meta.title} (${side})`, NAME_MAX), updated: at.toISOString() }, body));
+    const p = newPlacing(id, boardId, at);
+    const value: Placing =
+      where === 'beside' && own
+        ? { ...p, place: { v: { x: coord(own.place.v.x + CARD_W[own.width.v] + 40), y: own.place.v.y }, at: p.place.at }, width: { v: own.width.v, at: p.width.at } }
+        : { ...p, place: { v: boardId ? freeSpot(state.world, boardId) : { x: 0, y: 0 }, at: p.place.at }, bin: { v: where === 'trash' ? 'trash' : 'no', at: p.bin.at } };
+    await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value }));
+    return id;
+  }
+
+  /**
+   * Keeps a card's typed words whose text file is gone (an unsaved record recovered at start, or a
+   * late save of a card sync removed) as a new Idea card under a new id: on the first board in free
+   * space, else on a new board `Restored cards` (restoreCard's rule for a board that is gone).
+   * Resolves its id. NotFoundError when the book is not here.
+   */
+  async keepCardWords(projectId: string, meta: CardMeta, body: string): Promise<string> {
+    const id = newId();
+    await this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const at = new Date();
+      const { world } = await this.worldState(projectId);
+      const to = await this.fallbackBoard(projectId, world);
+      await this.putFile(projectId, cardTextPath(id), serializeCardFile({ ...meta, id, title: oneLine(meta.title, NAME_MAX), updated: at.toISOString() }, body));
+      const p = newPlacing(id, to.boardId, at);
+      await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value: { ...p, place: { v: to.spot, at: p.place.at } } }));
+    });
+    return id;
+  }
+
+  /**
+   * Sends a card to Sideworld (spec, "Send to Sideworld"): a new story bible entry of `type` with
+   * the card's title and text as stored (the caller saves what is typed first), `fromCard: <id>`
+   * in its front matter (kept by BibleMeta.extra), and the card's `sideworld` register set to it.
+   * A copy: nothing links the two texts afterwards. Resolves the entry's id. NotFoundError when
+   * the card's text is not here; an empty title makes `Untitled entry`.
+   */
+  async sendCardToSideworld(projectId: string, cardId: string, type: BibleType): Promise<string> {
+    const entryId = newId();
+    await this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const { meta, body } = await this.readCard(projectId, cardId);
+      const entry: BibleMeta = {
+        id: entryId,
+        title: meta.title.trim() || 'Untitled entry',
+        type,
+        aliases: [],
+        updated: now(),
+        extra: { fromCard: cardId },
+      };
+      await this.putFile(projectId, biblePath(entryId), serializeBibleFile(entry, body));
+      await this.updatePlacing(projectId, cardId, (p) => ({ ...p, sideworld: setReg(p.sideworld, entryId) }));
+    });
+    return entryId;
   }
 
   // ---- Pictures (step 7): bytes in the picture database, the list in project.json. ----
@@ -2457,8 +3338,8 @@ export class ProjectStore {
 
   /**
    * Where a picture is used (preflight F19): the scenes and note pages in binder order, then any other
-   * scene file, then the story bible entries, whose text holds its line (alone in its paragraph).
-   * Trashed scenes do not count. `unsaved` gives text typed and not saved yet for a file's path
+   * scene file, then the story bible entries, then the live cards of Rule the World, whose text
+   * holds its line (alone in its paragraph). Trashed scenes and cards do not count. `unsaved` gives text typed and not saved yet for a file's path
    * (its title and body), which counts instead of the stored text.
    */
   async pictureUses(
@@ -2476,11 +3357,22 @@ export class ProjectStore {
     const order = new Map(sceneIds(m.binder).map((sceneId, i) => [scenePath('novel', sceneId), i]));
     const rank = (path: string) => (isBiblePath(path) ? Infinity : (order.get(path) ?? order.size));
     rows.sort((a, b) => rank(a.path) - rank(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    return rows.flatMap(({ path, text }) => {
+    const books = rows.flatMap(({ path, text }) => {
       const typed = unsaved(path);
       const { meta, body } = typed ? { meta: { title: typed.title }, body: typed.body } : isBiblePath(path) ? parseBibleFile(text) : parseSceneFile(text);
       return usesPicture(body, id, ext) ? [{ path, title: meta.title }] : [];
     });
+    // Then the cards on the screen of Rule the World (not in the trash, on a live board): board by
+    // board in the boards' order, each board's in reading order (D8).
+    const world = buildWorld(await this.worldFiles(projectId));
+    const cards = world.boards.flatMap((b) =>
+      cardsOn(world, b.id).flatMap((card) => {
+        const path = cardTextPath(card.id);
+        const { title, body } = unsaved(path) ?? card;
+        return usesPicture(body, id, ext) ? [{ path, title }] : [];
+      }),
+    );
+    return [...books, ...cards];
   }
 
   /**
@@ -2770,6 +3662,11 @@ export class ProjectStore {
     return { files: [...stats.files, ...shares.files], tombstones: [...stats.tombstones, ...shares.tombstones] };
   }
 
+  /** The sync snapshot of the files under world/ alone, by key range (Rule the World, Task 2: the record phase of a pass). */
+  async worldSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, WORLD_FOLDER);
+  }
+
   /** The sync snapshot of the files under notes/ alone, by key range (step 11, section E: the engine's second look at the notes when one was deleted for good). */
   async notesSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
     return this.snapshotOf(projectId, NOTE_FOLDER);
@@ -2944,6 +3841,24 @@ export class ProjectStore {
   }
 
   /**
+   * Saves a world record (a card's placing or a board file) merged from this device's copy and the
+   * storage's copy at `remote.remoteRev`, or the storage's own text where this device's copy could
+   * not be read, as saveMergedShare does: an edit over that revision, to be pushed; clean when the
+   * text is the storage's own. Refuses (false) if the row changed since `expectedLocalRev` or is
+   * gone. No version is kept: a record is not the writer's text. Throws for any other path.
+   */
+  async saveMergedWorld(projectId: string, path: string, text: string, expectedLocalRev: number, remote: { text: string; remoteRev: string }): Promise<boolean> {
+    if (!isWorldRecordPath(path)) throw new Error(`Not a world record: ${JSON.stringify(path)}`);
+    const { db } = this;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await db.files.put({ ...row, text, localRev: row.localRev + 1, remoteRev: remote.remoteRev, dirty: text !== remote.text, pushing: null, at: this.stamp() });
+      return true;
+    });
+  }
+
+  /**
    * Pulls back a file deleted here but changed remotely since: written clean at `remoteRev`,
    * appended to the binder root if a scene not in it, tombstone cleared. Refuses (false) if a
    * file exists at the path again.
@@ -3053,8 +3968,9 @@ export class ProjectStore {
     // Keep before you replace (constraint 1): the clean text the pull writes over is kept first.
     // The write below goes ahead only over the row that was kept (`expectedLocalRev`).
     // A word record is counts, not text (step 10, F11): nothing of it is kept. Nor of a share
-    // record (step 11, F4): a kept version would hold a working link outside the list.
-    const seen = expectedLocalRev === null || isStatsPath(path) || isSharePath(path) ? undefined : await db.files.get([projectId, path]);
+    // record (step 11, F4): a kept version would hold a working link outside the list. Nor of a
+    // world record (Rule the World): a placing or a board is merged by rule, not the writer's text.
+    const seen = expectedLocalRev === null || isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) {
       if (path === MANIFEST_PATH) {
         if (seen.text !== text) await this.keepManifest(projectId, 'pull');
@@ -3070,11 +3986,12 @@ export class ProjectStore {
 
   /**
    * Removes a file deleted remotely, unless it is dirty or changed since the snapshot. Returns
-   * whether it is gone. Never a share record (step 11, D12): one is never deleted, so it stays (false).
+   * whether it is gone. Never a share record (step 11, D12) or a world record (Rule the World): one
+   * is never deleted, so it stays (false).
    */
   async applyRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const { db } = this;
-    if (isSharePath(path)) return false;
+    if (isSharePath(path) || isWorldRecordPath(path)) return false;
     // Kept first; the delete below goes ahead only for the row that was kept (`expectedLocalRev`).
     const seen = isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) await this.keepText(projectId, seen, 'remote-delete');
@@ -3093,17 +4010,21 @@ export class ProjectStore {
     await this.db.tombstones.delete([projectId, path]);
   }
 
-  /** Records a conflict for the writer to settle. Never for a word record (step 10, F12) or a share record (step 11, F4): those are merged by rule, and nothing is recorded. */
+  /**
+   * Records a conflict for the writer to settle. Never for a word record (step 10, F12), a share
+   * record (step 11, F4) or a world record (Rule the World): those are merged by rule, and nothing
+   * is recorded. A card's text is the writer's: its conflict is recorded as an entry's is.
+   */
   async recordConflict(projectId: string, path: string, remoteText: string, remoteRev: string): Promise<void> {
-    if (isStatsPath(path) || isSharePath(path)) return;
+    if (isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path)) return;
     await this.db.conflicts.put({ projectId, path, remoteText, remoteRev, detectedAt: now() });
   }
 
-  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5), nor a share record (step 11, F4). */
+  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5), nor a share record (step 11, F4), nor a world record (Rule the World). */
   async listConflicts(projectId: string): Promise<Conflict[]> {
     const { db } = this;
     return this.tx('r', [db.files, db.conflicts], async () => {
-      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path) && !isSharePath(c.path));
+      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path) && !isSharePath(c.path) && !isWorldRecordPath(c.path));
       return Promise.all(
         rows.map(async ({ path, remoteText, remoteRev, detectedAt }) => ({
           path,
@@ -3132,6 +4053,8 @@ export class ProjectStore {
    * remote text at its path (appended to the binder root if a scene not in the binder).
    * A notes/ path (preflight F4) has local and remote only ('both' throws): the side not kept is
    * added as a new loose note (unless a note already holds exactly that text); no tombstone, no trash.
+   * A card's text (Rule the World): see settleCardConflict. “Keep other device” keeps this device's
+   * text as a `conflict` version first, as for a scene.
    */
   async resolveConflict(
     projectId: string,
@@ -3163,6 +4086,12 @@ export class ProjectStore {
         await db.conflicts.delete([projectId, path]);
         return 'resolved';
       }
+      const card = cardIdOf(path);
+      if (card !== null) {
+        await this.settleCardConflict(projectId, path, card, choice, conflict, row);
+        await db.conflicts.delete([projectId, path]);
+        return 'resolved';
+      }
       const trashed = isTrashPath(path);
       const sceneId = sceneIdOf(path);
       // A scene or story bible entry: the side a choice replaces is kept in the trash.
@@ -3189,6 +4118,39 @@ export class ProjectStore {
       await db.conflicts.delete([projectId, path]);
       return 'resolved';
     });
+  }
+
+  /**
+   * A card's conflict (Rule the World), inside resolveConflict's transaction. A card has no trash
+   * copy: the side a choice leaves out becomes a new card on the same board, in the trash
+   * ("<title> (other device)" / "<title> (this device)"); with `both` the other device's text is a
+   * live card beside the original. Its placing file is never touched. A write that fails aborts the
+   * transaction, so the conflict stays unless the left-out words are kept.
+   */
+  private async settleCardConflict(
+    projectId: string,
+    path: string,
+    card: string,
+    choice: 'local' | 'remote' | 'both',
+    conflict: { remoteText: string; remoteRev: string },
+    row: FileRow | undefined,
+  ): Promise<void> {
+    const { db } = this;
+    if (!row) {
+      if (choice === 'local') {
+        // The deletion stands; the other device's text is kept as a card in the trash, never dropped.
+        await this.addCardCopy(projectId, card, conflict.remoteText, 'other device', 'trash');
+        await db.tombstones.put({ projectId, path, remoteRev: conflict.remoteRev });
+      } else await this.restoreRemote(projectId, path, conflict.remoteText, conflict.remoteRev);
+      return;
+    }
+    if (choice === 'remote') {
+      await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
+      if (row.text !== conflict.remoteText) await this.addCardCopy(projectId, card, row.text, 'this device', 'trash');
+      return;
+    }
+    await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
+    if (row.text !== conflict.remoteText) await this.addCardCopy(projectId, card, conflict.remoteText, 'other device', choice === 'both' ? 'beside' : 'trash');
   }
 
   /**

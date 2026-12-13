@@ -5,7 +5,7 @@ import { bookHref, settingsHref, type BookView } from './router';
 import type { ProjectKind } from '../project/types';
 
 /**
- * A book's header: All books, the title, the four tools as its main controls, and on the right only
+ * A book's header: All books, the title, the five tools as its main controls, and on the right only
  * the save status (a link to the book's storage screen) and Settings. Export and Import live in the
  * Write view's left column; Storage is reached from Settings and from the save status (step 6b).
  */

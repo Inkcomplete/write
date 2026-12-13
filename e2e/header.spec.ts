@@ -1,4 +1,4 @@
-// The book header (step 6b): the four tools are its main controls; on the right only the save status
+// The book header (step 6b): the five tools are its main controls; on the right only the save status
 // (a link to Storage) and Settings. Export and Import are in the Write view's left column.
 import { expect, test, type Page } from '@playwright/test';
 
@@ -26,12 +26,12 @@ async function spread(page: Page): Promise<number> {
   return Math.max(...middles) - Math.min(...middles);
 }
 
-test('the header: four tools, then the save status and Settings; one row on a desktop, no sideways scroll on a phone', async ({ page }) => {
+test('the header: five tools, then the save status and Settings; one row on a desktop, no sideways scroll on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await newBook(page, 'The Salt Road');
   const header = page.getByRole('banner');
   const views = header.getByRole('navigation', { name: 'Views' });
-  await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Procrastinote · notes']);
+  await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Rule the World · world building', 'Procrastinote · notes']);
   await expect(views.getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
   await expect(header.getByRole('button', { name: 'Export (save a copy)' })).toHaveCount(0);
   await expect(header.getByLabel('Import a manuscript')).toHaveCount(0);
@@ -60,12 +60,38 @@ test('the header: four tools, then the save status and Settings; one row on a de
     await page.screenshot({ path: `${shots}/write-1280.png` });
   }
 
-  for (const width of [768, 360]) {
+  for (const width of [768, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await sideScroll(page), `${width}`).toBe(false);
+    // Every tab's words lie inside its tab (a name that cannot wrap must not run under its neighbour).
+    const spilt = await views.evaluate((nav) =>
+      [...nav.querySelectorAll('a')].flatMap((a) => {
+        // The words shown: text not inside the visually hidden plain word (a 1 px box).
+        const rects: DOMRect[] = [];
+        const walk = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          let hidden = false;
+          for (let e = n.parentElement; e && e !== a; e = e.parentElement) hidden ||= e.getBoundingClientRect().width <= 1;
+          if (!n.textContent!.trim() || hidden) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          rects.push(...range.getClientRects());
+        }
+        const text = { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)) };
+        const tab = a.getBoundingClientRect();
+        return text.left < tab.left - 0.5 || text.right > tab.right + 0.5 ? [`${a.textContent}: ${text.left}–${text.right} in ${tab.left}–${tab.right}`] : [];
+      }),
+    );
+    expect(spilt, `${width}`).toEqual([]);
     for (const part of [views.getByRole('link', { name: 'Write' }), views.getByRole('link', { name: /Procrastinote/ }), header.locator('a.topbar-status'), header.getByRole('link', { name: 'Settings' })]) {
       await expect(part, `${width}`).toBeInViewport({ ratio: 1 });
     }
+    // Every tab can be reached: in sight, or brought into sight when it takes focus.
+    for (const link of await views.getByRole('link').all()) {
+      await link.focus();
+      await expect(link, `${width}`).toBeInViewport({ ratio: 1 });
+    }
+    await views.getByRole('link', { name: 'Write' }).focus();
     if (shots) await page.screenshot({ path: `${shots}/header-${width}.png`, clip: { x: 0, y: 0, width, height: 200 } });
   }
 });

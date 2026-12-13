@@ -16,4 +16,15 @@ describe('ModuleName', () => {
     expect(link.textContent).toBe('Wordict · progress');
     expect(link.querySelector('.module-plain')?.textContent).toBe('· progress');
   });
+
+  it('names Rule the World with its plain words, world building', () => {
+    expect(MODULES.world).toEqual({ name: 'Rule the World', plain: 'world building' });
+    render(
+      <h2>
+        <ModuleName module="world" />
+      </h2>,
+    );
+    const heading = screen.getByRole('heading', { name: 'Rule the World world building' });
+    expect(heading.textContent).toBe('Rule the World · world building');
+  });
 });

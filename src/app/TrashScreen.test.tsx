@@ -8,6 +8,8 @@ import { flushPendingSave } from './autosave';
 import { bookHref, trashHref } from './router';
 import { forgetThumbnails } from './pictureThumbs';
 import { serializeSceneFile } from '../project/sceneFile';
+import { boardFilePath, cardTextPath } from '../project/paths';
+import { buildWorld } from '../world/model';
 import type { ProjectStore } from '../store/projectStore';
 
 const requestSync = vi.hoisted(() => vi.fn());
@@ -306,5 +308,165 @@ describe('the Trash screen', () => {
     await screen.findByRole('link', { name: /^Trash/ });
     const files = document.querySelector('.binder-files')!;
     expect(files.lastElementChild).toBe(trashLink());
+  });
+});
+
+describe('cards and boards of Rule the World in the trash', () => {
+  const world = async () => buildWorld(await store.worldFiles(pid));
+
+  it('a trashed board is one row, Board: Magic, 12 cards, and its cards are not listed', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    for (let i = 0; i < 12; i++) await store.createCard(pid, { boardId: magic, title: `Soul ${i}`, x: 80 + i * 300, y: 80 });
+    await store.trashBoard(pid, magic);
+    const single = await store.createBoard(pid, 'Places');
+    await store.createCard(pid, { boardId: single, title: 'Harbour', x: 80, y: 80 });
+    await store.trashBoard(pid, single);
+    await openTrash();
+    const row = await page().findByRole('row', { name: /Board: Magic, 12 cards/ });
+    expect(within(row).getByRole('rowheader')).toHaveTextContent('Board: Magic, 12 cards');
+    expect(within(row).getByRole('cell', { name: 'Board' })).toBeVisible();
+    expect(within(page().getByRole('row', { name: /Places/ })).getByRole('rowheader')).toHaveTextContent('Board: Places, 1 card');
+    expect(page().queryByText(/Soul \d/)).toBeNull();
+    expect(page().queryByText('Harbour')).toBeNull();
+    // A board has no View.
+    expect(within(row).queryByRole('button', { name: /^View/ })).toBeNull();
+  });
+
+  it('a card trashed on its own is a row of its own; View shows its text', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const dev = await store.createCard(pid, { boardId: magic, title: 'Devourers', body: 'They eat salt.', x: 80, y: 80 });
+    const blank = await store.createCard(pid, { boardId: magic, title: '', x: 400, y: 80 });
+    await store.trashCards(pid, [dev, blank]);
+    await openTrash();
+    const row = await page().findByRole('row', { name: /Devourers/ });
+    expect(within(row).getByRole('cell', { name: 'Card' })).toBeVisible();
+    expect(await page().findByRole('rowheader', { name: 'Untitled card' })).toBeVisible();
+    await userEvent.click(within(row).getByRole('button', { name: 'View Devourers' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Devourers' });
+    expect(await within(dialog).findByText('They eat salt.')).toBeVisible();
+  });
+
+  it('a card restored to its own board says so, with a link to it', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to the board “Magic”\.$/)).toBeVisible();
+    expect(page().getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `#/p/${pid}/world?board=${magic}&card=${card}`);
+  });
+
+  it('a card whose board is gone goes to the first board, and says its own board is gone', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const multiverse = await store.createBoard(pid, 'Multiverse');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, magic);
+    await store.deleteForGood(pid, boardFilePath(magic));
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to the board “Multiverse”\. Its own board is gone\.$/)).toBeVisible();
+    expect(page().getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `#/p/${pid}/world?board=${multiverse}&card=${card}`);
+  });
+
+  it('a card whose board is in the trash (not gone) says its own board is in the trash', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    await store.createBoard(pid, 'Multiverse');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, magic);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to the board “Multiverse”\. Its own board is in the trash\.$/)).toBeVisible();
+  });
+
+  it('a card whose board is in the trash, with no other board, says a new board and that its own is in the trash', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, magic);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to a new board, “Restored cards”\. Its own board is in the trash\.$/)).toBeVisible();
+  });
+
+  it('a card with no board to go to makes Restored cards, and says so', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, magic);
+    await store.deleteForGood(pid, boardFilePath(magic));
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to a new board, “Restored cards”\. Its own board is gone\.$/)).toBeVisible();
+    expect((await world()).boards.map((b) => b.name)).toEqual(['Restored cards']);
+  });
+
+  it('a board restored says how many cards came back with it, with a link to it', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    for (let i = 0; i < 12; i++) await store.createCard(pid, { boardId: magic, title: `Soul ${i}`, x: 80 + i * 300, y: 80 });
+    await store.trashBoard(pid, magic);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Board: Magic, 12 cards' }));
+    expect(await page().findByText(/^Restored the board “Magic” with its 12 cards\.$/)).toBeVisible();
+    expect(page().getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `#/p/${pid}/world?board=${magic}`);
+    expect((await world()).boards.map((b) => b.name)).toEqual(['Magic']);
+  });
+
+  it('Delete for good asks first and then the card’s text file is gone', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    const other = await store.createBoard(pid, 'Places');
+    await store.createCard(pid, { boardId: other, title: 'Harbour', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, other);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Delete Board: Places, 1 card for good' }));
+    const ask = await screen.findByRole('dialog');
+    expect(within(ask).getByText('Delete the board “Places” and its 1 card for good? This cannot be undone.')).toBeVisible();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(await page().findByRole('button', { name: 'Delete Devourers for good' }));
+    const sure = await screen.findByRole('dialog');
+    expect(within(sure).getByText('Delete “Devourers” for good? This cannot be undone. Its earlier versions are deleted too.')).toBeVisible();
+    expect(await store.db.files.get([pid, cardTextPath(card)])).toBeTruthy();
+    await userEvent.click(within(sure).getByRole('button', { name: 'Delete for good' }));
+    expect(await page().findByText('Deleted “Devourers” for good.')).toBeVisible();
+    await waitFor(async () => expect(await store.db.files.get([pid, cardTextPath(card)])).toBeUndefined());
+  });
+
+  it('Delete for good on a board takes its cards’ text files too, and leaves other cards', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const kept = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    const places = await store.createBoard(pid, 'Places');
+    const harbour = await store.createCard(pid, { boardId: places, title: 'Harbour', x: 80, y: 80 });
+    const road = await store.createCard(pid, { boardId: places, title: 'Road', x: 400, y: 80 });
+    await store.trashBoard(pid, places);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Delete Board: Places, 2 cards for good' }));
+    const ask = await screen.findByRole('dialog');
+    expect(within(ask).getByText('Delete the board “Places” and its 2 cards for good? This cannot be undone.')).toBeVisible();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Delete for good' }));
+    expect(await page().findByText('The trash is empty.')).toBeVisible();
+    for (const id of [harbour, road]) expect(await store.db.files.get([pid, cardTextPath(id)])).toBeUndefined();
+    expect(await store.db.files.get([pid, cardTextPath(kept)])).toBeTruthy();
+    const w = await world();
+    expect(w.boards.map((b) => b.name)).toEqual(['Magic']);
+    expect(w.trashedBoards).toEqual([]);
+  });
+
+  it('Empty trash takes cards and boards', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    const other = await store.createBoard(pid, 'Places');
+    const harbour = await store.createCard(pid, { boardId: other, title: 'Harbour', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, other);
+    await openTrash();
+    await page().findByRole('row', { name: /Board: Places, 1 card/ });
+    await userEvent.click(page().getByRole('button', { name: 'Empty the trash' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+    expect(await page().findByText('The trash is empty.')).toBeVisible();
+    for (const id of [card, harbour]) expect(await store.db.files.get([pid, cardTextPath(id)])).toBeUndefined();
+    expect((await world()).boards.map((b) => b.name)).toEqual(['Magic']);
   });
 });

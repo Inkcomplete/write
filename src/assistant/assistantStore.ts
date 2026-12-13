@@ -68,6 +68,8 @@ export interface NoteItem {
   changed: boolean;
   /** Kept as one of the writer's notes ("Keep as a note") this session; absent until then. */
   kept?: boolean;
+  /** A world note's rule: the card of Rule the World the scene breaks. */
+  rule?: { cardId: string; title: string };
 }
 
 export interface SceneNotes {
@@ -99,6 +101,8 @@ export interface NotesActions {
 const NO_NOTES: SceneNotes = { notes: [], notice: null, running: false };
 
 interface State {
+  /** Per book: the one sentence said when a request first left Settled cards out (Rule the World). */
+  worldNotice: Record<string, string>;
   scenes: Record<string, SceneAssist>;
   /** Notes per scene, apart from the fixes (the fix plugin clears its own part when it starts). */
   notes: Record<string, SceneNotes>;
@@ -106,7 +110,7 @@ interface State {
   announcement: { text: string; n: number } | null;
 }
 
-const useStore = create<State>(() => ({ scenes: {}, notes: {}, announcement: null }));
+const useStore = create<State>(() => ({ worldNotice: {}, scenes: {}, notes: {}, announcement: null }));
 const actions = new Map<string, FixActions>();
 
 function update(sceneId: string, change: Partial<SceneAssist>): void {
@@ -226,8 +230,23 @@ export function getNotesActions(sceneId: string): NotesActions | null {
   return notesActions.get(sceneId) ?? null;
 }
 
+/**
+ * Says, once per book in a session, that a request left Settled cards out (they did not fit):
+ * shown in the assistant panel and announced politely. A later call for the same book does nothing.
+ */
+export function setWorldNotice(projectId: string, text: string): void {
+  if (useStore.getState().worldNotice[projectId] !== undefined) return;
+  useStore.setState((s) => ({ worldNotice: { ...s.worldNotice, [projectId]: text } }));
+  announce(text);
+}
+
+/** The book's sentence about Settled cards left out, or null. */
+export function useWorldNotice(projectId: string): string | null {
+  return useStore((s) => s.worldNotice[projectId] ?? null);
+}
+
 export function resetAssistantStoreForTests(): void {
-  useStore.setState({ scenes: {}, notes: {}, announcement: null });
+  useStore.setState({ worldNotice: {}, scenes: {}, notes: {}, announcement: null });
   actions.clear();
   continueActions.clear();
   notesActions.clear();

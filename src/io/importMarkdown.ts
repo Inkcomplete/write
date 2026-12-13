@@ -1,5 +1,5 @@
 import { docToMd, LIST_END, LIST_START, mdToDoc, type ListLevel } from '../editor/markdown';
-import type { Block } from './splitManuscript';
+import { manuscriptBlocks, type Block, type ReadBlock } from './splitManuscript';
 
 const BREAK = /^(\*\*\*|\* \* \*|---|___|#)$/;
 const HEADING = /^(#{1,6})[ \t]+([^\n]*)$/;
@@ -145,8 +145,13 @@ function listStartsAt(lines: readonly string[], i: number): boolean {
  * one list, up to the end marker or the first block that is not its next item.
  */
 export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[] {
+  return manuscriptBlocks(readMarkdown(md, opts));
+}
+
+/** Reads Markdown as markdownToBlocks does, every heading kept with its level. */
+export function readMarkdown(md: string, opts?: { lists?: boolean }): ReadBlock[] {
   const lists = opts?.lists ?? true;
-  const blocks: Block[] = [];
+  const blocks: ReadBlock[] = [];
   let lines: string[] = [];
   /** After an end marker that closed a list: the next run of lines may be a list of one item. */
   let afterEnd = false;
@@ -210,9 +215,8 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
       endParagraph();
       afterEnd = false;
       stored = null;
-      const level = heading[1].length;
-      // Deeper headings than ## have no structural meaning here: keep their text.
-      blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'p', text: trimSpaces(heading[2]) });
+      // manuscriptBlocks keeps a deeper heading than ## as a paragraph of its text.
+      blocks.push({ kind: 'h', level: heading[1].length as 1 | 2 | 3 | 4 | 5 | 6, text: trimSpaces(heading[2]) });
     } else if (lists && (line === LIST_END || line === LIST_START) && !lines.length) {
       // HTML comments a reader does not show: no text. The end marker the Markdown export writes
       // between two lists of one kind keeps them two lists.
@@ -229,7 +233,12 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
  * line (as many editors save it); otherwise it reads as Markdown.
  */
 export function textToBlocks(text: string): Block[] {
+  return manuscriptBlocks(readText(text));
+}
+
+/** Reads a plain-text file as textToBlocks does, every heading kept with its level. Never a list. */
+export function readText(text: string): ReadBlock[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const hasBlankLine = lines.some((l, i) => isBlank(l) && i > 0 && i < lines.length - 1);
-  return markdownToBlocks(hasBlankLine ? text : lines.join('\n\n'), { lists: false });
+  return readMarkdown(hasBlankLine ? text : lines.join('\n\n'), { lists: false });
 }

@@ -76,9 +76,9 @@ describe('groupFindings', () => {
       scenes,
     );
     expect(groups).toEqual([
-      { sceneId: 'a', heading: 'Scene 1: One', notes: ['Early.'] },
-      { sceneId: 'c', heading: 'Scene 3: Three', notes: ['Late.'] },
-      { sceneId: null, heading: 'The book as a whole', notes: ['Whole.', 'No such scene.'] },
+      { sceneId: 'a', heading: 'Scene 1: One', notes: [{ text: 'Early.' }] },
+      { sceneId: 'c', heading: 'Scene 3: Three', notes: [{ text: 'Late.' }] },
+      { sceneId: null, heading: 'The book as a whole', notes: [{ text: 'Whole.' }, { text: 'No such scene.' }] },
     ]);
   });
 

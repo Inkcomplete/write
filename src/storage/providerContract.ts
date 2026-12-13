@@ -247,6 +247,43 @@ export function providerContract(
       expect(await b.read(project, path)).toEqual({ text: 'record', revision: w.revision });
     });
 
+    // Rule the World (Task 2): a card's text, world/<id>.md, its placing, world/<id>.place.json, and a board, world/<id>.board.json.
+    it('writes, lists, reads and overwrites the three kinds of world file, with the revision rules of any text file', async () => {
+      const { a, b, project } = await fresh();
+      const card = 'world/k3j4h5g6f7d8.md';
+      const placing = 'world/k3j4h5g6f7d8.place.json';
+      const board = 'world/zz9yy8xx7ww6.board.json';
+      const text = '---\nid: k3j4h5g6f7d8\ntitle: The tide\nupdated: 2026-12-12T10:00:00.000Z\n---\nSalt on the window.\n';
+      const record = '{\n  "formatVersion": 1,\n  "card": "k3j4h5g6f7d8"\n}\n';
+      const w1 = await a.write(project, card, text, null);
+      const w2 = await a.write(project, placing, record, null);
+      await a.write(project, board, '{\n  "formatVersion": 1,\n  "board": "zz9yy8xx7ww6"\n}\n', null);
+      await a.write(project, 'manuscript/s1.md', 'scene', null);
+      expect((await b.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/s1.md', card, placing, board].sort());
+      expect(await b.read(project, card)).toEqual({ text, revision: w1.revision });
+      expect(await b.read(project, placing)).toEqual({ text: record, revision: w2.revision });
+      await expect(b.write(project, placing, 'again', null)).rejects.toBeInstanceOf(ConflictError);
+      await expect(b.write(project, placing, 'again', 'stale')).rejects.toBeInstanceOf(ConflictError);
+      const moved = record.replace('}', '  "place": {}\n}');
+      const w3 = await b.write(project, placing, moved, w2.revision);
+      expect(w3.revision).not.toBe(w2.revision);
+      expect(await a.read(project, placing)).toEqual({ text: moved, revision: w3.revision });
+      expect((await a.list(project)).find((f) => f.path === placing)?.revision).toBe(w3.revision);
+    });
+
+    it('anything else under world/ is not listed, before or after a world file is written beside it', async () => {
+      const { a, b, project, putRaw } = await fresh();
+      expect(putRaw, 'the pair needs putRaw for the world cases').toBeDefined();
+      const path = 'world/k3j4h5g6f7d8.place.json';
+      // (No name differing from a world file's only by case: several storages take those for one file.)
+      const strays = ['world/notes.txt', 'world/.DS_Store', 'world/k3j4h5g6f7d8.md~', 'world/readme.md', 'world/k3j4h5g6f7d8.json', 'world/zz9yy8xx7ww6.fountain', 'world/zz9yy8xx7ww6.area.json', 'world/Map.png'];
+      for (const stray of strays) await putRaw!(project, stray, new TextEncoder().encode('not the app’s'));
+      expect(await b.list(project)).toEqual([]);
+      const w = await a.write(project, path, 'record', null);
+      expect((await b.list(project)).map((f) => f.path)).toEqual([path]);
+      expect(await b.read(project, path)).toEqual({ text: 'record', revision: w.revision });
+    });
+
     it(options.contentRevisions ? 'changes the revision whenever the text changes' : 'changes the revision on every write', async () => {
       const { a, project } = await fresh();
       const first = await a.write(project, 'project.json', 'same', null);

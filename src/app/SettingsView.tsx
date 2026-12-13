@@ -439,6 +439,24 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           value={settings.assistant.notes}
           onChange={(v) => assistant({ notes: v as 'on' | 'off' })}
         />
+        <Switch
+          id="set-world-rules"
+          label="Check against the world’s rules"
+          note="Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here and the whole-book check. Ideas and open questions are not sent. A card a Settled card has a line to is named by its title and state, never its text. Never with typo fixes."
+          options={ON_OFF}
+          value={settings.assistant.worldRules}
+          onChange={(v) => assistant({ worldRules: v as 'on' | 'off' })}
+        />
+        <Switch
+          id="set-world-ask"
+          label="Questions about your world"
+          note="Lets you ask Claude about a card. The card, the cards one line away and your Settled cards are sent when you ask."
+          options={ON_OFF}
+          value={settings.assistant.worldAsk}
+          onChange={(v) => assistant({ worldAsk: v as 'on' | 'off' })}
+        />
+        {/* Both world switches fail safe: an older device's sync keeps off (src/settings/settings.ts, OFF_WINS). */}
+        <p className="storage-note">If another of your devices still runs an older version of Inkcomplete, it may switch this back off until it updates.</p>
         {projectId && (
           <div className="setting">
             <label className="setting-option">

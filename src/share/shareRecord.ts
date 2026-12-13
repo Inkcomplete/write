@@ -47,7 +47,7 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2
 const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A real moment written as ISO_RE (no 30 February, no hour 24), or null. */
-function timeOf(v: unknown): string | null {
+export function timeOf(v: unknown): string | null {
   if (typeof v !== 'string' || !ISO_RE.test(v)) return null;
   const [y, mo, d, h, mi] = [0, 5, 8, 11, 14].map((i) => Number(v.slice(i, i + (i === 0 ? 4 : 2))));
   const days = new Date(Date.UTC(y!, mo!, 0)).getUTCDate();

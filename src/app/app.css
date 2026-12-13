@@ -512,7 +512,7 @@ input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
   text-overflow: ellipsis;
 }
 /*
- * The four tools (Write, Make a Scene, Plotris, Procrastinote): the header's main controls, drawn as
+ * The five tools (Write, Make a Scene, Plotris, Rule the World, Procrastinote): the header's main controls, drawn as
  * a group of tab-like buttons; the current one is filled and outlined in the accent (step 6b).
  */
 .view-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px; background: var(--surface-sunk); border: 1px solid var(--border); border-radius: calc(var(--radius) + 3px); }
@@ -949,8 +949,16 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 .scene-card input[type='number']::-webkit-inner-spin-button,
 .scene-card input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
+@media (min-width: 760.02px) and (max-width: 1499.98px) {
+  /* Five tools in one row beside the title: each plain word sits under its name, not after it. */
+  .view-tabs a { padding-block: 3px; line-height: 1.2; }
+  .view-tabs a > span { display: inline-flex; flex-direction: column; align-items: center; }
+  .view-tabs .module-plain { font-size: var(--text-sm); }
+  .view-tabs .module-plain > [aria-hidden='true'] { display: none; }
+}
+
 @media (max-width: 1100px) {
-  /* The four tools take a row of their own under the title, the save status and Settings. */
+  /* The five tools take a row of their own under the title, the save status and Settings. */
   .view-tabs { order: 1; flex-basis: 100%; }
   .book-body { grid-template-columns: clamp(200px, 24vw, 260px) minmax(0, 1fr) clamp(240px, 26vw, 300px); }
   .editor-pane { padding: 32px 20px; }
@@ -962,8 +970,15 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
   .topbar-title { flex-basis: 6rem; }
   .view-tabs { flex-wrap: nowrap; gap: 2px; }
   .view-tabs a { flex: 1 1 auto; min-width: 0; padding: 0 4px; font-size: var(--text-sm); text-align: center; }
-  /* Four tabs share a phone's width: the plain word leaves the view, not the accessible name. */
+  /* Five tabs share a phone's width: the plain word leaves the view, not the accessible name. */
   .view-tabs .module-plain { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  /* On a narrow phone a long name may take two lines rather than push the page sideways. */
+  @media (max-width: 480px) {
+    /* Smaller words, and a tab is never narrower than its longest word (“Procrastinote” cannot wrap):
+       should five still not fit, the row of tabs scrolls sideways, never the page. */
+    .view-tabs { gap: 1px; padding: 2px; overflow-x: auto; }
+    .view-tabs a { min-width: min-content; padding: 0 3px; font-size: var(--text-xs); white-space: normal; line-height: 1.2; }
+  }
 
   .panel-toggles {
     display: flex;

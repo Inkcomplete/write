@@ -4,10 +4,12 @@ import { formatWords } from './format';
 import { bookHref } from './router';
 import { getStore } from './store';
 import { useProject } from './useProject';
+import { useWorld } from './useWorld';
 import { parseSceneFile, sceneDone, sceneLabels, scenePage } from '../project/sceneFile';
 import { labelsOf } from '../project/manifest';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
-import { inNoteFolder, isBiblePath, isTrashPath, parsePath } from '../project/paths';
+import { cardIdOf, inNoteFolder, isBiblePath, isTrashPath, parsePath } from '../project/paths';
+import { parseCardFile } from '../world/cardFile';
 import { countWords } from '../project/wordCount';
 import { scriptSceneTitle } from '../project/sceneTitle';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
@@ -32,6 +34,10 @@ interface Card {
   entry: boolean;
   /** A file in notes/ (preflight F4): both whole texts shown as plain text, two choices only. */
   note: boolean;
+  /** A card's text of Rule the World (world/<id>.md): the side not kept becomes a card in the trash. */
+  worldCard: boolean;
+  /** A card's: each side's own title, which names the copy the store makes of that side. */
+  sideTitles?: { local: string; remote: string };
   /** A Fountain scene: its versions are shown as plain monospace text. */
   script: boolean;
   /** The scene or entry is in the trash: every choice keeps both texts there. */
@@ -91,6 +97,12 @@ function formatDate(iso: string): string | null {
   return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : null;
 }
 
+/** A card's version: its title is its one detail. */
+function cardSideOf(text: string): Side & { title: string; fields: Map<string, string> } {
+  const { meta, body } = parseCardFile(text);
+  return { text, paragraphs: paragraphsOf(body, false), words: countWords(body), changed: formatDate(meta.updated), title: meta.title, fields: new Map([['Title', meta.title]]) };
+}
+
 function sideOf(text: string, entry: boolean, script: boolean, labelName: LabelNames): Side & { title: string; fields: Map<string, string> } {
   const { meta, body } = entry ? parseBibleFile(text) : parseSceneFile(text);
   // a screenplay scene is named by its heading, as the binder names it (final review M3)
@@ -143,6 +155,7 @@ function noteCardOf(c: Conflict): Card {
   return {
     path: c.path,
     note: true,
+    worldCard: false,
     entry: false,
     script: false,
     title: words ? `A note in Procrastinote: “${words}”` : 'A note in Procrastinote',
@@ -159,18 +172,21 @@ function noteCardOf(c: Conflict): Card {
 
 function cardOf(c: Conflict, labelName: LabelNames): Card {
   if (inNoteFolder(c.path)) return noteCardOf(c);
+  const worldCard = cardIdOf(c.path) !== null;
   const entry =
-    isBiblePath(c.path) || (isTrashPath(c.path) && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
+    !worldCard && (isBiblePath(c.path) || (isTrashPath(c.path) && isBibleText(c.localText !== '' ? c.localText : c.remoteText)));
   const script = parsePath(c.path)?.ext === 'fountain';
-  const local = sideOf(c.localText, entry, script, labelName);
-  const remote = sideOf(c.remoteText, entry, script, labelName);
+  const local = worldCard ? cardSideOf(c.localText) : sideOf(c.localText, entry, script, labelName);
+  const remote = worldCard ? cardSideOf(c.remoteText) : sideOf(c.remoteText, entry, script, labelName);
   const diff = differingParagraphs(local.paragraphs, remote.paragraphs);
   return {
     path: c.path,
     note: false,
+    worldCard,
+    ...(worldCard ? { sideTitles: { local: local.title, remote: remote.title } } : {}),
     entry,
     script,
-    title: (c.localText !== '' && local.title) || remote.title || (entry ? 'Untitled entry' : 'Untitled scene'),
+    title: (c.localText !== '' && local.title) || remote.title || (worldCard ? 'Untitled card' : entry ? 'Untitled entry' : 'Untitled scene'),
     trashed: isTrashPath(c.path),
     removedHere: c.localText === '',
     local,
@@ -224,6 +240,16 @@ function message(card: Card, choice: Choice): string {
     return choice === 'local'
       ? `Kept ${t} removed. The other device’s version is kept in the trash, titled “${card.title} (other device)”.`
       : `Restored the other device’s version of ${t}.`;
+  }
+  if (card.worldCard) {
+    // The store titles each copy from the text it copies (addCardCopy), not from this device's title.
+    const other = `${card.sideTitles?.remote ?? card.title} (other device)`;
+    const here = `${card.sideTitles?.local ?? card.title} (this device)`;
+    if (choice === 'both') return `Added “${other}” beside the card.`;
+    if (!differ) return `Kept ${choice === 'remote' ? 'the other device’s' : 'this device’s'} version of ${t}.`;
+    return choice === 'local'
+      ? `Kept this device’s version of ${t}. The other device’s version is kept in the trash as “${other}”.`
+      : `Kept the other device’s version of ${t}. This device’s version is kept in the trash as “${here}”.`;
   }
   if (card.trashed) {
     const kept = choice === 'remote' ? 'the other device’s' : 'this device’s';
@@ -318,7 +344,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       await flushPendingSave();
       // A save that failed is still pending: a choice now would be undone by it, or lose it.
       const file = parsePath(card.path);
-      const fileId = file?.id;
+      const worldCardId = cardIdOf(card.path);
+      const fileId = file?.id ?? worldCardId;
       if (fileId && hasPendingSave(projectId, fileId)) {
         setRefused(`Nothing was changed for “${card.title}”: its last changes could not be saved on this device yet. Try again once they are saved.`);
         return;
@@ -329,7 +356,7 @@ export default function ConflictView({ projectId }: { projectId: string }) {
         await refresh((fresh) => {
           const still = fresh.some((c) => c.path === card.path);
           focusNext.current = still ? card.path : (fresh[0]?.path ?? 'page');
-          const what = card.note ? 'note' : card.entry ? 'entry' : 'scene';
+          const what = card.note ? 'note' : card.worldCard ? 'card' : card.entry ? 'entry' : 'scene';
           setAnnouncement(still ? `This ${what} changed while you were looking. Check it again.` : 'This was settled meanwhile.');
         });
         return;
@@ -346,6 +373,11 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       const entryId = file?.area === 'bible' ? file.id : undefined;
       if (entryId && choice !== 'local' && state.manifest?.id === projectId && state.openBibleId === entryId) {
         state.showPulledBibleEntry(projectId, entryId, await store.readBibleEntry(projectId, entryId));
+      }
+      // The same for the card open in Rule the World (refreshBook read its world again).
+      const world = useWorld.getState();
+      if (worldCardId && choice !== 'local' && world.projectId === projectId && world.openCardId === worldCardId) {
+        world.showPulledCard(projectId, worldCardId, await store.readCard(projectId, worldCardId));
       }
       requestSync('now');
       const at = cards?.findIndex((c) => c.path === card.path) ?? 0;
@@ -372,8 +404,9 @@ export default function ConflictView({ projectId }: { projectId: string }) {
 
   const nothing = cards.length === 0 && clashes.length === 0;
   const kinds = [
-    cards.some((c) => !c.entry && !c.note) && 'scenes',
+    cards.some((c) => !c.entry && !c.note && !c.worldCard) && 'scenes',
     cards.some((c) => c.entry) && 'story bible entries',
+    cards.some((c) => c.worldCard) && 'cards',
     cards.some((c) => c.note) && 'notes',
   ].filter((k): k is string => k !== false);
   const changedThings = `These ${kinds.length > 2 ? `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : kinds.join(' and ')}`;
@@ -420,8 +453,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       )}
       {cards.map((card) => {
         const id = `conflict-${card.path.replace(/[^a-z0-9]/gi, '-')}`;
-        const what = card.entry ? 'entry' : 'scene';
-        // "Keep both" adds a scene to the binder: there is no such choice for an entry or a note.
+        const what = card.worldCard ? 'card' : card.entry ? 'entry' : 'scene';
+        // "Keep both" adds a scene to the binder, or a card beside a card: there is no such choice for an entry or a note.
         const offerBoth = !card.trashed && !card.removedHere && !card.entry && !card.note;
         return (
           <article key={card.path} className="conflict" aria-labelledby={id}>
@@ -441,7 +474,13 @@ export default function ConflictView({ projectId }: { projectId: string }) {
                 {card.title} (this device)” or “{card.title} (other device)”.
               </p>
             )}
-            {offerBoth && (
+            {offerBoth && card.worldCard && (
+              <p className="conflict-note">
+                “Keep this device” and “Keep other device” keep the version you do not choose as a card in the trash. “Keep both”
+                adds the other device’s version as a new card beside it.
+              </p>
+            )}
+            {offerBoth && !card.worldCard && (
               <p className="conflict-note">
                 “Keep this device” and “Keep other device” keep the version you do not choose in the trash. “Keep both”
                 adds the other device’s version as a new scene.
@@ -455,7 +494,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
             )}
             {card.removedHere && (
               <p className="conflict-note">
-                This {what} was removed on this device. “Keep it removed” keeps the other device’s version in the trash.
+                This {what} was removed on this device. “Keep it removed” keeps the other device’s version
+                {card.worldCard ? ' as a card in the trash.' : ' in the trash.'}
               </p>
             )}
             {card.fields.length > 0 && (

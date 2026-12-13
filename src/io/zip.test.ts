@@ -10,6 +10,10 @@ import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import { foldNotes } from '../notes/fold';
 import { serializeShareRecord } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
+import { boardFilePath, cardPlacingPath, cardTextPath } from '../project/paths';
+import { parseCardFile, serializeCardFile } from '../world/cardFile';
+import { newBoardFile, newPlacing, serializeWorldRecord } from '../world/records';
+import type { Placing } from '../world/types';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -785,5 +789,81 @@ describe('share records in a zip', () => {
     const id = await importZip(store, zipSync({ 'project.json': strToU8(manifestText()), [`shares/${S1}.md`]: strToU8(crafted) }));
     const [r] = await store.listShares(id);
     expect([r!.id, r!.link, r!.remoteId]).toEqual([S1, null, null]);
+  });
+});
+
+describe('the world in a zip (Rule the World)', () => {
+  const BD = 'b0ard0000001';
+  const C1 = 'c1aaaaaaaaaa';
+  const C2 = 'c2aaaaaaaaaa';
+  const AT = new Date('2026-12-12T10:00:00.000Z');
+  const card = (id: string, body: string, metaId = id) => serializeCardFile({ id: metaId, title: `Card ${id.slice(0, 2)}`, updated: AT.toISOString() }, body);
+  const placing = (id: string, x: number, lines: Placing['lines'] = {}) =>
+    serializeWorldRecord({ kind: 'placing', value: { ...newPlacing(id, BD, AT), place: { v: { x, y: 80 }, at: AT.toISOString() }, lines } });
+  const board = () => serializeWorldRecord({ kind: 'board', value: newBoardFile(BD, 'Magic', 1, AT) });
+  const worldOf = async (store: ProjectStore, id: string) =>
+    new Map((await store.listFiles(id)).filter((f) => f.path.startsWith('world/')).map((f) => [f.path, f.text]));
+
+  it('a book with a board, two cards and a line zips and imports to the same world files, byte for byte', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const texts: Record<string, string> = {
+      [boardFilePath(BD)]: board(),
+      [cardTextPath(C1)]: card(C1, 'Salt on the window.'),
+      [cardPlacingPath(C1)]: placing(C1, 80, { [C2]: { label: 'feeds', gone: false, at: AT.toISOString() } }),
+      [cardTextPath(C2)]: card(C2, 'Pepper: é — 😀 日本'),
+      // A later build's placing (formatVersion 2) is kept as it is too.
+      [cardPlacingPath(C2)]: placing(C2, 380).replace('"formatVersion": 1', '"formatVersion": 2'),
+    };
+    for (const [path, text] of Object.entries(texts)) await store.writeRawFile(id, path, text);
+    const files = unzipSync(await exportZip(store, id));
+    for (const [path, text] of Object.entries(texts)) expect(strFromU8(files[path]!), path).toBe(text);
+    const id2 = await importZip(store, await exportZip(store, id));
+    expect(await worldOf(store, id2)).toEqual(new Map(Object.entries(texts)));
+  });
+
+  it('a card’s text whose front-matter id is not its file’s is rewritten with the file’s id; nothing else is', async () => {
+    const store = await fresh();
+    const id = await importZip(
+      store,
+      zipSync({ 'project.json': strToU8(manifestText()), [cardTextPath(C1)]: strToU8(card(C1, 'Salt.', C2)), [cardTextPath(C2)]: strToU8(card(C2, 'Pepper.')) }),
+    );
+    const world = await worldOf(store, id);
+    expect(parseCardFile(world.get(cardTextPath(C1))!)).toMatchObject({ meta: { id: C1, title: 'Card c1' }, body: 'Salt.' });
+    expect(world.get(cardTextPath(C2))).toBe(card(C2, 'Pepper.'));
+  });
+
+  it('a world/ entry that is none of the three kinds, or whose record does not read as itself, is skipped without a word', async () => {
+    const store = await fresh();
+    const id = await importZip(
+      store,
+      zipSync({
+        'project.json': strToU8(manifestText()),
+        'world/notes.txt': strToU8('mine'),
+        'world/.DS_Store': strToU8('x'),
+        'world/readme.md': strToU8(card(C1, 'x')),
+        [`world/${C1}.md~`]: strToU8(card(C1, 'x')),
+        [`world/a/${C1}.md`]: strToU8(card(C1, 'x')),
+        [`world/${C1}.json`]: strToU8(placing(C1, 1)),
+        [`world/${C1}.area.json`]: strToU8(placing(C1, 1)),
+        // Records that do not read as themselves: another card's placing, not JSON, not text, a board at a placing's path.
+        [cardPlacingPath(C1)]: strToU8(placing(C2, 1)),
+        [cardPlacingPath(C2)]: strToU8('{ not json'),
+        [boardFilePath(BD)]: new Uint8Array([0xff, 0xfe, 0x00, 0x80]),
+        [cardPlacingPath(ID_A)]: strToU8(board()),
+        [cardTextPath(C2)]: strToU8(card(C2, 'Pepper.')),
+      }),
+    );
+    expect([...(await worldOf(store, id)).keys()]).toEqual([cardTextPath(C2)]);
+  });
+
+  it('a book with no world zips exactly as before (same entry list), and none is made by importing', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const names = Object.keys(unzipSync(await exportZip(store, id)));
+    expect(names).toEqual(['project.json', ...(await store.filePaths(id)).filter((p) => p !== 'project.json').sort()]);
+    expect(names.filter((p) => p.startsWith('world'))).toEqual([]);
+    const id2 = await importZip(store, await exportZip(store, id));
+    expect((await store.filePaths(id2)).filter((p) => p.startsWith('world'))).toEqual([]);
   });
 });

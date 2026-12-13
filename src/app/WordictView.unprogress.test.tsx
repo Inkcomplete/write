@@ -116,6 +116,43 @@ describe('Un-progress, on the page', () => {
   });
 });
 
+describe('Un-progress counts the cards of Rule the World as lore', () => {
+  const words = (n: number, w = 'salt') => Array.from({ length: n }, () => w).join(' ');
+
+  it('with 300 words in Sideworld and 200 on live cards: “500 words in Sideworld and Rule the World, 1,000 in the book.”; a trashed card’s words are not counted', async () => {
+    const scene = (await store.sceneIndex(pid))[0]!;
+    await store.writeScene(pid, (await store.readScene(pid, scene.id)).meta, words(1000, 'tide'));
+    const entry = await store.createBibleEntry(pid, 'character', 'Mara');
+    await store.writeBibleEntry(pid, entry, words(300));
+    const board = await store.createBoard(pid, 'Places');
+    await store.createCard(pid, { boardId: board, title: 'A', body: words(120), x: 0, y: 0 });
+    await store.createCard(pid, { boardId: board, title: 'B', body: words(80), x: 300, y: 0 });
+    const gone = await store.createCard(pid, { boardId: board, title: 'C', body: words(999), x: 600, y: 0 });
+    await store.trashCards(pid, [gone]);
+    await openPage();
+    await waitFor(() => expect(items()[1]![1]).toBe('1 : 2'));
+    expect(items()[1]![2]).toBe('500 words in Sideworld and Rule the World, 1,000 in the book.');
+  });
+
+  it('with no card words it reads as today', async () => {
+    const entry = await store.createBibleEntry(pid, 'character', 'Mara');
+    await store.writeBibleEntry(pid, entry, 'A sailor named Mara who has seen eleven harbours and one.');
+    const board = await store.createBoard(pid, 'Places');
+    await store.createCard(pid, { boardId: board, title: 'Empty', body: '', x: 0, y: 0 });
+    await openPage();
+    await waitFor(() => expect(items()[1]![1]).toBe('3.7 : 1'));
+    expect(items()[1]![2]).toBe('11 words in Sideworld, 3 in the book. The map is winning.');
+  });
+
+  it('from the arithmetic: card words join the lore and both are named; none and only Sideworld is named', () => {
+    const base = { files: [] as StatsFile[], totals: new Map<string, number>(), today: '2026-12-08', goals: {}, bookWords: 1000, time: null };
+    expect(unProgressItems({ ...base, lore: 300, world: 200 })[1]).toEqual({ name: 'Lore-to-story ratio', figure: '1 : 2', line: '500 words in Sideworld and Rule the World, 1,000 in the book.' });
+    expect(unProgressItems({ ...base, lore: 0, world: 2000 })[1]).toEqual({ name: 'Lore-to-story ratio', figure: '2 : 1', line: '2,000 words in Sideworld and Rule the World, 1,000 in the book. The map is winning.' });
+    expect(unProgressItems({ ...base, lore: 250, world: 0 })[1]).toEqual({ name: 'Lore-to-story ratio', figure: '1 : 4', line: '250 words in Sideworld, 1,000 in the book.' });
+    expect(unProgressItems({ ...base, lore: 250, world: null })[1]).toEqual({ name: 'Lore-to-story ratio', figure: '…', line: null });
+  });
+});
+
 describe('the six items, from the arithmetic', () => {
   const base = { files: [] as StatsFile[], totals: new Map<string, number>(), today: '2026-12-08', goals: {}, bookWords: 1000, lore: 0, time: null };
   const file = (days: StatsFile['days']): StatsFile => ({ formatVersion: 1, device: OTHER, days });

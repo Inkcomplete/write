@@ -1,7 +1,7 @@
 import mammoth from 'mammoth/mammoth.browser';
 import { unzipSync, strFromU8 } from 'fflate';
 import { docToMd, LIST_START, type ListLevel } from '../editor/markdown';
-import type { Block } from './splitManuscript';
+import { manuscriptBlocks, type Block, type ReadBlock } from './splitManuscript';
 
 export interface Dropped {
   comments: number;
@@ -11,12 +11,12 @@ export interface Dropped {
 }
 
 // Mammoth leaves underline out unless it is mapped; strike-through it writes as <s> itself.
-const STYLE_MAP = ["p[style-name='Title'] => h1:fresh", 'u => u'];
+export const STYLE_MAP = ["p[style-name='Title'] => h1:fresh", 'u => u'];
 const BREAK_TEXT = /^(\*\*\*|\* \* \*|#)$/;
 
 const count = (xml: string, re: RegExp) => xml.match(re)?.length ?? 0;
 
-function countDropped(data: ArrayBuffer): Dropped {
+export function countDropped(data: ArrayBuffer): Dropped {
   let xml: string;
   try {
     const files = unzipSync(new Uint8Array(data), { filter: (f) => f.name === 'word/document.xml' });
@@ -121,7 +121,7 @@ function listItems(list: Element, level: ListLevel, out: Item[]): void {
   }
 }
 
-function collect(parent: Element, out: Block[]): void {
+function collect(parent: Element, out: ReadBlock[]): void {
   for (const el of Array.from(parent.children)) {
     const tag = el.tagName.toLowerCase();
     if (isList(el)) {
@@ -135,14 +135,15 @@ function collect(parent: Element, out: Block[]): void {
       continue;
     }
     const text = inline([el]);
-    if (tag === 'h1' || tag === 'h2') out.push({ kind: tag, text });
+    // Every heading with its level; manuscriptBlocks keeps a deeper one than h2 as a paragraph.
+    if (/^h[1-6]$/.test(tag)) out.push({ kind: 'h', level: Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6, text });
     else if (!isBlank(text) && BREAK_TEXT.test((el.textContent ?? '').trim()) && tag === 'p') out.push({ kind: 'break', text: '' });
     else if (!isBlank(text)) out.push({ kind: 'p', text });
   }
 }
 
 /** Mammoth renders footnotes as a trailing list plus superscript links; neither belongs in the prose. */
-function removeFootnotes(root: Element): void {
+export function removeFootnotes(root: Element): void {
   for (const a of Array.from(root.querySelectorAll('a[href^="#footnote-ref-"], a[href^="#footnote-"]'))) {
     (a.closest('sup') ?? a).remove();
   }
@@ -155,9 +156,14 @@ function removeFootnotes(root: Element): void {
 
 /** Walks mammoth's HTML into blocks. Exported for tests. */
 export function htmlToBlocks(html: string): Block[] {
+  return manuscriptBlocks(readHtml(html));
+}
+
+/** Walks mammoth's HTML as htmlToBlocks does, every heading kept with its level. */
+export function readHtml(html: string): ReadBlock[] {
   const root = new DOMParser().parseFromString(html, 'text/html').body;
   removeFootnotes(root);
-  const blocks: Block[] = [];
+  const blocks: ReadBlock[] = [];
   collect(root, blocks);
   return blocks;
 }
