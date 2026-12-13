@@ -196,3 +196,18 @@ export const WORLD_ASK_TEXT = {
   idea: 'an idea, not settled',
   openQuestion: 'an open question, not settled',
 } as const;
+
+/**
+ * Check the selection (Rule the World): a passage the writer highlighted, checked against the
+ * world's rules alone (src/assistant/worldSelection.ts). Its own instructions; the rules block is
+ * the one every other request sends, so the cache is shared with them.
+ */
+export const WORLD_SELECTION_TEXT = {
+  instructions: [
+    'You check a passage from a work of fiction against the settled rules of the story’s world.',
+    'The world’s rules are given, each with a number in square brackets. Only what is listed there is a rule: a card described as an idea or an open question is not.',
+    'You are shown only the passage, not the scene around it. Judge only what the passage itself says; do not guess at what comes before or after.',
+    'For each place where the passage breaks a rule, give the rule’s number as "rule", the words that break it as "quote" (copied exactly from the passage), and one sentence saying how as "note". If nothing in the passage breaks a rule, return no findings.',
+  ].join('\n'),
+  passage: 'The passage the writer highlighted',
+} as const;

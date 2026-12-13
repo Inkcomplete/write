@@ -155,3 +155,47 @@ test('asking Claude about a card sends the card and its neighbour, never a card 
   await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Board' }).click();
   await expect(page.locator('[data-line-label]').filter({ hasText: /^about$/ })).toHaveCount(1);
 });
+
+test('Check the selection sends only the highlighted paragraph with the Settled card, and Show the rule opens it', async ({ page, claude }) => {
+  const FIRST = 'Mara counted the lanterns along the ZEPHYRWORD harbour wall before the tide turned.';
+  const SECOND = 'Then the drowned sailor walked out of the sea and asked for his supper.';
+  await claude.install(page.context());
+  await seedWorld(
+    page,
+    'Salt Road',
+    worldFiles([{ id: MAGIC, name: 'Magic' }], [{ id: DEVOURERS, title: 'Devourers', board: MAGIC, x: 40, y: 40, body: 'The dead stay dead.', state: 'settled' }]),
+  );
+  await page.getByRole('button', { name: 'Add chapter' }).click();
+  await addScene(page, 'Dawn', FIRST);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(SECOND);
+  await saveKey(page);
+  const rules = page.getByRole('radiogroup', { name: 'Check against the world’s rules' });
+  await rules.getByLabel('On').click();
+  await expect(rules.getByLabel('On')).toBeChecked();
+  await page.getByRole('link', { name: 'Back to the book' }).click();
+
+  await openScene(page, 'Dawn');
+  await page.getByRole('tab', { name: 'Assistant' }).click();
+  const check = page.getByRole('button', { name: 'Check the selection' });
+  await expect(check).toHaveAttribute('aria-disabled', 'true');
+  await page.getByLabel('Scene text').locator('p', { hasText: 'drowned sailor' }).click({ clickCount: 3 });
+  await expect(check).not.toHaveAttribute('aria-disabled');
+
+  claude.selection = [{ rule: 1, quote: 'the drowned sailor walked out of the sea', note: 'A dead man walks, against the rule.' }];
+  await check.click();
+  const region = page.getByRole('region', { name: 'Selection check' });
+  await expect(region.getByText('A dead man walks, against the rule.')).toBeVisible();
+  expect(claude.of('selection')).toHaveLength(1);
+  const sent = JSON.stringify(claude.of('selection')[0]!.body);
+  expect(claude.of('selection')[0]!.key).toBe(TEST_KEY);
+  expect(sent).toContain('drowned sailor walked out of the sea and asked for his supper');
+  expect(sent).toContain('## [1] Devourers (board: Magic)');
+  expect(sent).not.toContain('ZEPHYRWORD');
+  expect(sent).not.toContain('Dawn');
+  await expect(region.getByText('Rule: Devourers')).toBeVisible();
+  await expect(page.locator('.note-marker')).toHaveCount(0); // no margin note
+  await region.getByRole('button', { name: 'Show the rule “Devourers”' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Rule the World world building' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Card' }).getByRole('textbox', { name: 'Title' })).toHaveValue('Devourers');
+});

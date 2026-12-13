@@ -106,10 +106,18 @@ export function pictureTextForClaude(markdown: string): string {
   if (!markdown.includes(PATH_START)) return markdown;
   const { lines, ends } = splitLines(markdown);
   eachPictureParagraph(lines, (i, p) => {
-    const description = p.description.replace(PATH_IN_TEXT, 'a picture');
-    lines[i] = description ? `[picture: ${description}]` : '[picture]';
+    lines[i] = pictureMarker(p.description);
   });
   return lines.map((l, i) => l + (ends[i] ?? '')).join('');
+}
+
+/**
+ * What Claude gets for a picture with this description, as pictureTextForClaude writes it:
+ * `[picture: <description>]`, or `[picture]` without one; a path in the description goes as `a picture`.
+ */
+export function pictureMarker(description: string): string {
+  const said = pictureText(description).replace(PATH_IN_TEXT, 'a picture');
+  return said ? `[picture: ${said}]` : '[picture]';
 }
 
 /** Text from Claude that names a picture: a marker as pictureTextForClaude writes it, or a picture's path. */
@@ -126,6 +134,11 @@ export function carriesPicture(text: string): boolean {
 
 /** A line that is exactly what pictureTextForClaude puts for a picture. */
 const MARKER_LINE = /^\[picture(?:: .*)?\]$/;
+
+/** Whether a line is exactly what pictureTextForClaude puts for a picture. */
+export function isPictureMarker(line: string): boolean {
+  return MARKER_LINE.test(line);
+}
 
 /**
  * A text as sent (after pictureTextForClaude) with each picture marker that is a paragraph of its

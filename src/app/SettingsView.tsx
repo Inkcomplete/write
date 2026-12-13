@@ -442,7 +442,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
         <Switch
           id="set-world-rules"
           label="Check against the world’s rules"
-          note="Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here and the whole-book check. Ideas and open questions are not sent. A card a Settled card has a line to is named by its title and state, never its text. Never with typo fixes."
+          note="Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here, the whole-book check and Check the selection. Ideas and open questions are not sent. A card a Settled card has a line to is named by its title and state, never its text. Never with typo fixes."
           options={ON_OFF}
           value={settings.assistant.worldRules}
           onChange={(v) => assistant({ worldRules: v as 'on' | 'off' })}
