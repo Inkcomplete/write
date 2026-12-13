@@ -60,6 +60,19 @@ describe('markdownToRichBlocks', () => {
   });
 });
 
+describe('markdownToRichBlocks and fenced code', () => {
+  it('a # line inside a fenced code block is text, not a heading; the fences are left out', () => {
+    const md = ['# Magic', '', '```', '# not a heading', 'x = 1', '```', '', '~~~', '## nor this', '~~~', '', 'After.'].join('\n');
+    expect(markdownToRichBlocks(md)).toEqual([
+      { kind: 'h', level: 1, text: 'Magic' },
+      { kind: 'p', text: '\\# not a heading' },
+      { kind: 'p', text: 'x = 1' },
+      { kind: 'p', text: '\\## nor this' },
+      { kind: 'p', text: 'After.' },
+    ]);
+  });
+});
+
 describe('textToRichBlocks', () => {
   it('reads text with no blank lines as one paragraph per line, as textToBlocks does', () => {
     expect(textToRichBlocks('First line\nSecond line\n')).toEqual([

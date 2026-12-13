@@ -172,5 +172,10 @@ describe('planWorldImport', () => {
     ]);
     expect(plan.boards[1]!.cards[0]!.body).toBe('**Part two**\n\nWet.');
   });
+
+  it('titles lose their struck-through and underscore emphasis markers; an underscore inside a word stays', () => {
+    const plan = planWorldImport([h(1, 'Magic ~~old~~'), h(2, '_Devourers_ and __salt__'), p('x'), h(2, 'snake\\_case and a_b'), p('y')], 'bible.md');
+    expect(names(plan)).toEqual([['Magic old', ['Devourers and salt', 'snake_case and a_b']]]);
+  });
 });
 

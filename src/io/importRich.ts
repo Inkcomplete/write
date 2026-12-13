@@ -18,18 +18,35 @@ const TABLE_LINE = /^\|.*\|$/;
 /** The line under a Markdown table's head: `| --- | :---: |`. */
 const TABLE_RULE = /^\|(\s*:?-+:?\s*\|)+$/;
 
+/** A code fence: three or more backticks or tildes (what follows, a language name, is ignored). */
+const FENCE = /^(`{3,}|~{3,})/;
+
 const level = (n: number) => n as 1 | 2 | 3 | 4 | 5 | 6;
 
 /** Reads Markdown into rich blocks. Paragraph text is passed through as inline Markdown, as markdownToBlocks passes it. */
 export function markdownToRichBlocks(md: string): RichBlock[] {
   const blocks: RichBlock[] = [];
   let lines: string[] = [];
+  let fence: string | null = null;
   const endParagraph = () => {
     if (lines.length) blocks.push({ kind: 'p', text: lines.join(' ') });
     lines = [];
   };
   for (const raw of md.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n')) {
     const line = raw.trim();
+    // A fenced code block: its fences are left out, and each of its lines is a paragraph of text
+    // as typed (a leading # escaped, so it is never a heading).
+    const fenceMark = FENCE.exec(line)?.[1];
+    if (fence !== null ? fenceMark !== undefined && fenceMark[0] === fence[0] && fenceMark.length >= fence.length : fenceMark !== undefined) {
+      endParagraph();
+      fence = fence === null ? fenceMark! : null;
+      continue;
+    }
+    if (fence !== null) {
+      endParagraph();
+      if (line !== '') blocks.push({ kind: 'p', text: line.replace(/^#/, '\\#') });
+      continue;
+    }
     const heading = HEADING.exec(line);
     const bullet = BREAK.test(line) ? null : BULLET.exec(line);
     const numbered = NUMBERED.exec(line);

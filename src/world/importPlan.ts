@@ -19,15 +19,24 @@ export interface ImportPlan {
 const TITLE_MAX = 200;
 const UNTITLED = 'Untitled';
 
+/**
+ * A heading's plain words: plainTitle, which takes away `*` and escapes, and also the `~~` of
+ * struck-through text and `_` emphasis markers (an underscore inside a word, or escaped, stays).
+ */
+function plainWords(text: string, fallback: string): string {
+  const marks = text.replace(/\\[!-/:-@[-`{-~]|~~|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, (m) => (m.startsWith('\\') ? m : ''));
+  return plainTitle(marks.replace(/\s+/g, ' '), fallback);
+}
+
 /** Plain text of at most 200 characters; `Untitled` when nothing is left. */
 function title(text: string): string {
-  const plain = plainTitle(text, UNTITLED);
+  const plain = plainWords(text, UNTITLED);
   return Array.from(plain).slice(0, TITLE_MAX).join('').trim() || UNTITLED;
 }
 
 /** A deeper heading inside a card's text: its plain words in bold. */
 function boldParagraph(text: string): string | null {
-  const plain = plainTitle(text, '');
+  const plain = plainWords(text, '');
   return plain ? `**${plain.replace(/[\\*_]/g, '\\$&')}**` : null;
 }
 
