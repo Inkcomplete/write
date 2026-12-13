@@ -59,14 +59,14 @@ describe('routeBetween: elbows otherwise', () => {
     expect(pts(r)).toEqual([[260, 50], [530, 50], [530, 90]]);
   });
 
-  it('two short cards nearly level: a Z between the facing sides, its middle half-way across the gap', () => {
-    // Overlapping by 8, and an L 15 units of movement away: a Z that lasts.
+  it('two short cards nearly level: a Z between the facing sides, each end 8 inside its side, its middle half-way across the gap', () => {
+    // Overlapping by 8: the overlap's middle (38) is 4 past each card's limit, so the ends are 8 apart.
     const r = routeBetween(at(0, 0, 260, 42), at(400, 34, 260, 42), 0)!;
     expect(r).toMatchObject({ kind: 'Z', radius: 10 });
-    expect(pts(r)).toEqual([[260, 21], [330, 21], [330, 55], [400, 55]]);
+    expect(pts(r)).toEqual([[260, 34], [330, 34], [330, 42], [400, 42]]);
     // And one above the other, nearly in line: the middle half-way down the gap.
     const v = routeBetween(at(0, 0, 42, 42), at(34, 300, 42, 42), 0)!;
-    expect(pts(v)).toEqual([[21, 42], [21, 171], [55, 171], [55, 300]]);
+    expect(pts(v)).toEqual([[34, 42], [34, 171], [42, 171], [42, 300]]);
   });
 
   it('too close for an elbow and not facing: today’s line between the edges along the centres', () => {
@@ -101,11 +101,10 @@ describe('routeBetween: always the same, changing only at its thresholds', () =>
     const more = routeBetween(at(0, 0, 260, 60), at(400, 59, 260, 60), 0)!;
     expect(ok.kind).toBe('L');
     expect(more.kind).toBe('L');
-    // Within 8 units of the L, straight (the straight band widened so no Z lasts under 8 units).
-    expect(routeBetween(at(0, 0, 260, 60), at(400, 57, 260, 60), 0)!.kind).toBe('straight');
-    expect(routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!.kind).toBe('straight');
-    // Two 42-tall cards: straight to an overlap of 16 (26), then a Z, lasting to 48 (too little overlap
-    // for straight there), then the L from 49.
+    // Short of the L: the Z between the facing sides.
+    expect(routeBetween(at(0, 0, 260, 60), at(400, 57, 260, 60), 0)!.kind).toBe('Z');
+    expect(routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!.kind).toBe('Z');
+    // Two 42-tall cards: straight to an overlap of 16 (26), then a Z, to 48, then the L from 49.
     const t = (y: number) => routeBetween(at(0, 0, 260, 42), at(400, y, 260, 42), 0)!.kind;
     expect([t(26), t(27), t(48), t(49)]).toEqual(['straight', 'Z', 'Z', 'L']);
   });
@@ -212,7 +211,7 @@ describe('the label', () => {
     // (Since the second review a lone Z's middle is always under 64: a Z only lasts between short cards.)
     const short = routeBetween(at(0, 0, 260, 42), at(400, 34, 260, 42), 0)!;
     expect(short.kind).toBe('Z');
-    expect(labelPoint(short)).toEqual({ point: { x: 295, y: 21 }, horizontal: true });
+    expect(labelPoint(short)).toEqual({ point: { x: 295, y: 34 }, horizontal: true });
   });
 
   it('of a pair, on the same segment of each, whatever the shift does to their lengths', () => {
@@ -254,7 +253,8 @@ describe('routeLines: lines sharing a side are spread along it', () => {
     const cards = { e: at(520, 80, 260, 42), m: at(960, 120, 260, 42), s: at(960, 460, 260, 105) };
     const r = routed(cards, [['e', 'm'], ['e', 's'], ['m', 's']]);
     expect(pts(r.get('e>s')!)).toEqual([[780, 93], [1082, 93], [1082, 460]]);
-    expect(pts(r.get('e>m')!)).toEqual([[780, 109], [866, 109], [866, 141], [960, 141]]);
+    // The Z's ends 8 inside each card (the overlap is 2).
+    expect(pts(r.get('e>m')!)).toEqual([[780, 114], [870, 114], [870, 128], [960, 128]]);
     expect(pts(r.get('m>s')!)).toEqual([[1098, 162], [1098, 460]]);
   });
 
@@ -480,8 +480,8 @@ describe('review: no blinking while a card is dragged', () => {
   });
 });
 
-describe('review: the small Z', () => {
-  it('is reached for a line whose two ends have no common clear point; a pair is kept straight and apart', () => {
+describe('review: the small Z (gone since the third review)', () => {
+  it('a pair on the reviewer’s board is kept straight and apart; a line alone there stays straight, 8 inside both cards', () => {
     const cards = {
       f: at(0, 0, 260, 42), s: at(384, 18, 260, 60),
       p0: at(900, -68, 180, 42), p1: at(910, 9, 180, 42), p2: at(920, -208, 180, 42),
@@ -494,11 +494,11 @@ describe('review: the small Z', () => {
     expect(fs.kind).toBe('straight');
     expect(sf.kind).toBe('straight');
     expect(Math.abs(fs.points[0]!.y - sf.points[1]!.y)).toBeGreaterThanOrEqual(6);
-    // Without the pair's other line, with s a little lower and p1 above (so f>p1 is an L): the small Z.
-    const alone = routed({ ...cards, s: at(384, 30, 260, 60), p1: at(910, -40, 180, 42) }, links.filter(([x, y]) => !(x === 's' && y === 'f')));
-    const z = alone.get('f>s')!;
-    expect(z.kind).toBe('Z');
-    expect(z.points.every((p, i) => i === 0 || p.x === z.points[i - 1]!.x || p.y === z.points[i - 1]!.y)).toBe(true);
+    // Without the pair's other line: straight (no small Z between slots any more), 8 inside both sides.
+    const alone = routed(cards, links.filter(([x, y]) => !(x === 's' && y === 'f'))).get('f>s')!;
+    expect(alone.kind).toBe('straight');
+    expect(alone.points[0]!.y).toBeGreaterThanOrEqual(18 + 8);
+    expect(alone.points[0]!.y).toBeLessThanOrEqual(42 - 8);
   });
 });
 
@@ -554,15 +554,21 @@ describe('second review: a pair is placed as one', () => {
     expect(apartPair(r.get('f>s')!, r.get('s>f')!, 16)).toBe(true);
   });
 
-  it('a lone pair on 42-tall cards overlapping by 16 stays inside the overlap, both lines 4 or more from its ends', () => {
-    const r = routed({ f: at(0, 0, 260, 42), s: at(400, 26, 260, 42) }, [['f', 's'], ['s', 'f']]);
-    const ys = [r.get('f>s')!.points[0]!.y, r.get('s>f')!.points[0]!.y].sort((a, b) => a - b);
-    expect(ys[0]).toBeGreaterThanOrEqual(26 + 4);
-    expect(ys[1]).toBeLessThanOrEqual(42 - 4);
-    expect(ys[1]! - ys[0]!).toBeGreaterThanOrEqual(6);
+  it('a lone pair on 42-tall cards overlapping by 16: two Zs, parallel, 6 apart, every end 8 inside its card', () => {
+    const cards = { f: at(0, 0, 260, 42), s: at(400, 26, 260, 42) };
+    const r = routed(cards, [['f', 's'], ['s', 'f']]);
+    expect(apartPair(r.get('f>s')!, r.get('s>f')!, 6)).toBe(true);
+    for (const k of ['f>s', 's>f']) {
+      const p = r.get(k)!.points;
+      const [a, b] = k === 'f>s' ? [cards.f, cards.s] : [cards.s, cards.f];
+      expect(p[0]!.y).toBeGreaterThanOrEqual(a.y + 8);
+      expect(p[0]!.y).toBeLessThanOrEqual(a.y + a.h - 8);
+      expect(p[p.length - 1]!.y).toBeGreaterThanOrEqual(b.y + 8);
+      expect(p[p.length - 1]!.y).toBeLessThanOrEqual(b.y + b.h - 8);
+    }
   });
 
-  it('on crowded sides, a pair’s two lines are parallel and 6 or more apart, 16 where the overlap is 24 or more', () => {
+  it('on crowded sides, a pair’s two lines are parallel and 6 or more apart, 16 where the overlap is 32 or more', () => {
     const pYs = [346, -12, 150, -200];
     const qYs = [-49, 182, -260, 420];
     const bad: string[] = [];
@@ -586,44 +592,152 @@ describe('second review: a pair is placed as one', () => {
               const b = r.get('s>f');
               if (!a || !b || a.kind === 'diagonal') continue;
               const overlap = Math.min(hf, y + hs) - Math.max(0, y);
-              const min = a.kind === 'straight' && overlap >= 24 ? 16 : 6;
+              // 16 apart where the overlap leaves room for both lines 8 inside each card (third review: 32).
+              const min = a.kind === 'straight' && overlap >= 32 ? 16 : 6;
               if (!apartPair(a, b, min)) bad.push(`${hf}/${hs} p${nP} q${nQ} y=${y}: ${JSON.stringify(pts(a))} ${JSON.stringify(pts(b))}`);
             }
     expect([bad.length, ...bad.slice(0, 5)]).toEqual([0]);
   });
 });
 
-describe('second review: no shape or slot lasts under 8 units, whatever the heights', () => {
-  /** The interior runs (not cut by the sweep's ends) of equal values shorter than `min` steps: their start indices. */
-  const shortRuns = <T,>(v: readonly T[], min = 8) => {
-    const out: number[] = [];
-    let start = 0;
-    for (let i = 1; i <= v.length; i++) {
-      if (i < v.length && JSON.stringify(v[i]) === JSON.stringify(v[start])) continue;
-      if (start > 0 && i < v.length && i - start < min) out.push(start);
-      start = i;
-    }
-    return out;
-  };
+/** The route as four points (a straight line as a Z with no middle), to compare one step with the next. */
+const four = (r: Route, like?: Route): Point[] => {
+  const p = r.points;
+  if (p.length === 4 || !like || like.points.length !== 4) return [...p];
+  const m = like.points[1]!;
+  return p[0]!.y === p[1]!.y ? [p[0]!, { x: m.x, y: p[0]!.y }, { x: like.points[2]!.x, y: p[1]!.y }, p[1]!] : [p[0]!, { x: p[0]!.x, y: m.y }, { x: p[1]!.x, y: like.points[2]!.y }, p[1]!];
+};
+const jump = (a: Route, b: Route) => {
+  const p = four(a, b);
+  const q = four(b, a);
+  if (p.length !== q.length) return Infinity;
+  return Math.max(...p.map((pt, i) => Math.max(Math.abs(pt.x - q[i]!.x), Math.abs(pt.y - q[i]!.y))));
+};
+const runsOf = (v: string[]) => v.reduce<{ k: string; n: number }[]>((o, k) => (o.length && o[o.length - 1]!.k === k ? (o[o.length - 1]!.n++, o) : [...o, { k, n: 1 }]), []);
 
+/** Steps (index of the later route) where a route moves more than 2, leaving out changes to or from an L. */
+const jumps = (rs: Route[]) => rs.flatMap((r, i) => (i > 0 && r.kind !== 'L' && rs[i - 1]!.kind !== 'L' && jump(rs[i - 1]!, r) > 2 ? [i] : []));
+
+describe('second review: no shape lasts under 8 units, and nothing jumps but at the L', () => {
   it('a 42-tall card and an 80-tall one swept past each other, a unit at a time', () => {
-    const kinds: string[] = [];
-    for (let y = -200; y <= 200; y++) kinds.push(routeBetween(at(0, 0, 180, 42), at(237, y, 180, 80), 0)!.kind);
-    expect(shortRuns(kinds)).toEqual([]);
+    const rs: Route[] = [];
+    for (let y = -200; y <= 200; y++) rs.push(routed({ a: at(0, 0, 180, 42), b: at(237, y, 180, 80) }, [['a', 'b']]).get('a>b')!);
+    expect(jumps(rs)).toEqual([]);
+    // The L comes and goes once on each side: no L run (but the first and last) under 8.
+    const runs = runsOf(rs.map((r) => (r.kind === 'L' ? 'L' : 'facing')));
+    expect(runs.map((r) => r.k)).toEqual(['L', 'facing', 'L']);
   });
 
-  it('g→s swept beside g→d: no short shape, and g→d’s point on g moves at most once in 8 units', () => {
-    const kinds: string[] = [];
+  it('g→s swept beside g→d: g→s jumps once at most (where it swaps places with g→d on a short side), and g→d’s point moves at most once in 8 units', () => {
+    const rs: Route[] = [];
     const starts: number[] = [];
     for (let y = -200; y <= 300; y++) {
       const r = routed({ g: at(0, 0, 260, 42), s: at(450, y, 260, 76), d: at(450, 400, 260, 76) }, [['g', 's'], ['g', 'd']]);
-      kinds.push(r.get('g>s')!.kind);
+      rs.push(r.get('g>s')!);
       const p = r.get('g>d')!.points[0]!;
       starts.push(p.x * 10000 + p.y);
     }
-    expect(shortRuns(kinds)).toEqual([]);
+    // On a 42-tall side there is no room for the straight line to slide past g→d's point: one swap.
+    expect(jumps(rs).length).toBeLessThanOrEqual(1);
     const changes = starts.flatMap((s, i) => (i > 0 && s !== starts[i - 1] ? [i] : []));
-    const crowded = changes.filter((c, k) => k > 0 && c - changes[k - 1]! < 8);
-    expect(crowded).toEqual([]);
+    expect(changes.filter((c, k) => k > 0 && c - changes[k - 1]! < 8)).toEqual([]);
+  });
+
+});
+
+describe('third review: straight and Z are one continuous shape', () => {
+
+  for (const hb of [42, 46, 50, 54])
+    it(`a 42-tall card and a ${hb}-tall one swept past each other: L, Z, straight, Z, L, every inner run 8 or more, moving at most 2 a step but at the Z ⇄ L changes`, () => {
+      for (const pair of [false, true]) {
+        const rs: Route[] = [];
+        for (let y = -80; y <= 80; y++) {
+          const cards = { a: at(0, 0, 180, 42), b: at(237, y, 180, hb) };
+          rs.push(routed(cards, pair ? [['a', 'b'], ['b', 'a']] : [['a', 'b']]).get('a>b')!);
+        }
+        const runs = runsOf(rs.map((r) => r.kind));
+        expect(runs.map((r) => r.k)).toEqual(['L', 'Z', 'straight', 'Z', 'L']);
+        for (const r of runs.slice(1, -1)) expect(r.n).toBeGreaterThanOrEqual(8);
+        for (let i = 1; i < rs.length; i++) {
+          // The Z ⇄ L change, and the one between the two Ls (out of a side or out of the top), are single jumps.
+          if (rs[i - 1]!.kind === 'L' || rs[i]!.kind === 'L') continue;
+          expect(jump(rs[i - 1]!, rs[i]!), `${pair ? 'pair' : 'single'}, y=${i - 80}`).toBeLessThanOrEqual(2);
+        }
+      }
+    });
+
+  it('the worst thin overlaps: every end 8 or more inside its side, nothing in the air, single or pair', () => {
+    const cards = { a: at(0, 0, 260, 42), b: at(400, 39, 260, 60) };
+    for (const links of [[['a', 'b']], [['a', 'b'], ['b', 'a']]] as [string, string][][]) {
+      const r = routed(cards, links);
+      for (const [from, to] of links) {
+        const p = r.get(`${from}>${to}`)!.points;
+        const [f, t] = [cards[from as 'a' | 'b'], cards[to as 'a' | 'b']];
+        expect(p[0]!.y).toBeGreaterThanOrEqual(f.y + 8);
+        expect(p[0]!.y).toBeLessThanOrEqual(f.y + f.h - 8);
+        expect(p[p.length - 1]!.y).toBeGreaterThanOrEqual(t.y + 8);
+        expect(p[p.length - 1]!.y).toBeLessThanOrEqual(t.y + t.h - 8);
+      }
+    }
+  });
+});
+
+describe('third review: no line ends near the end of its side', () => {
+  /** How far an end on a card's edge is from the nearer end of that side, or null when it is fine. */
+  const tooNear = (pt: Point, r: Rect): string | null => {
+    const onX = Math.abs(pt.x - r.x) < 1e-6 || Math.abs(pt.x - (r.x + r.w)) < 1e-6;
+    const onY = Math.abs(pt.y - r.y) < 1e-6 || Math.abs(pt.y - (r.y + r.h)) < 1e-6;
+    if (!onX && !onY) return 'off the card';
+    const [v, lo, len] = onX && !onY ? [pt.y, r.y, r.h] : [pt.x, r.x, r.w];
+    if (len < 22) return Math.abs(v - (lo + len / 2)) < 1e-6 ? null : 'not the middle of a short side';
+    return v >= lo + 8 - 1e-6 && v <= lo + len - 8 + 1e-6 ? null : `${Math.min(v - lo, lo + len - v)} from the side's end`;
+  };
+  const check = (cards: Record<string, Rect>, links: [string, string][], bad: string[], tag: string) => {
+    const r = routed(cards, links);
+    for (const [from, to] of links) {
+      const route = r.get(`${from}>${to}`);
+      if (!route || route.kind === 'diagonal') continue;
+      const p = route.points;
+      const a = tooNear(p[0]!, cards[from]!);
+      const b = tooNear(p[p.length - 1]!, cards[to]!);
+      if (a || b) bad.push(`${tag} ${from}>${to}: ${a ?? ''} ${b ?? ''} ${JSON.stringify(pts(route))}`);
+    }
+  };
+
+  it('over random boards', () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const bad: string[] = [];
+    for (let n = 0; n < 1500; n++) {
+      const cards: Record<string, Rect> = {};
+      const k = 3 + Math.floor(rnd() * 5);
+      for (let i = 0; i < k; i++) cards[`c${i}`] = at(Math.round(rnd() * 1200), Math.round(rnd() * 900), [120, 180, 260][Math.floor(rnd() * 3)]!, [42, 50, 60, 76, 100, 140][Math.floor(rnd() * 6)]!);
+      const links: [string, string][] = [];
+      for (let i = 0; i < k; i++)
+        for (let j = 0; j < k; j++) if (i !== j && rnd() < 0.35) links.push([`c${i}`, `c${j}`]);
+      check(cards, links, bad, `#${n}`);
+    }
+    expect([bad.length, ...bad.slice(0, 4)]).toEqual([0]);
+  });
+
+  it('over crowded pairs', () => {
+    const bad: string[] = [];
+    for (const hf of [42, 76, 100])
+      for (const hs of [42, 76, 100])
+        for (let nP = 0; nP <= 4; nP += 2)
+          for (let y = -hs - 40; y <= hf + 40; y += 3) {
+            const cards: Record<string, Rect> = { f: at(0, 0, 260, hf), s: at(304, y, 260, hs) };
+            const links: [string, string][] = [['f', 's'], ['s', 'f']];
+            [346, -12, 150, -200].slice(0, nP).forEach((py, k) => {
+              cards[`p${k}`] = at(900 + 10 * k, py, 180, 42);
+              links.push(['f', `p${k}`]);
+            });
+            [-49, 182].slice(0, nP / 2).forEach((qy, k) => {
+              cards[`q${k}`] = at(-900 - 10 * k, qy, 180, 42);
+              links.push([`q${k}`, 's']);
+            });
+            check(cards, links, bad, `${hf}/${hs} p${nP} y=${y}`);
+          }
+    expect([bad.length, ...bad.slice(0, 4)]).toEqual([0]);
   });
 });
