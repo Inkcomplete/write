@@ -1,13 +1,15 @@
 // The lines on Rule the World's Board (Task 7; spec "Lines", plan D4): one SVG layer under the
-// cards, each line a visible <line>, a wider invisible one that shows the pointer it can be taken,
-// and an arrowhead at the far end; above the SVG, as page elements that take focus, each label on a
-// chip at the line's middle, the label field, Flip and Delete on the selected line, and a tag at a
+// cards, each line a visible <path> along its route (straight, or with rounded elbows: see
+// src/world/route.ts), a wider invisible one along the same route that shows the pointer it can be
+// taken, and an arrowhead on its last segment; above the SVG, as page elements that take focus, each label on a
+// chip at the middle of the line's label segment, the label field, Flip and Delete on the selected line, and a tag at a
 // card's edge for each line to a card on another board. The Board moves lines with the cards it
 // drags through `track`, in the same animation frame, and asks `pick` which line a click is on.
 import { useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { WorldUiContext, flipLine, relabelLine, removeLine } from './worldUi';
 import { cardName } from './worldWords';
-import { arrowHead, hitLine, segmentBetween, type Point, type Segment } from '../world/geometry';
+import { arrowHead, hitLine, type Point, type Segment } from '../world/geometry';
+import { labelPoint, routeBetween, routePath, type Route } from '../world/route';
 import type { World, WorldCard } from '../world/model';
 import type { Rect } from '../world/types';
 
@@ -40,23 +42,29 @@ export interface LinesHandle {
 
 /** Which side of its line a label sits on: on the line, or (one of a pair) on its own side, away from the other. */
 type Side = 'on' | 'above' | 'below' | 'left' | 'right';
-type Drawn = { key: string; from: string; to: string; label: string; offset: number; side: Side; s: Segment; at: Point };
+type Drawn = { key: string; from: string; to: string; label: string; offset: number; side: Side; route: Route; at: Point };
 type Tag = { key: string; card: string; other: WorldCard; dir: 'out' | 'in'; text: string; i: number };
 
 const keyOf = (from: string, to: string) => `${from}>${to}`;
-const lerp = (s: Segment, t: number): Point => ({ x: s.x1 + (s.x2 - s.x1) * t, y: s.y1 + (s.y2 - s.y1) * t });
 
-/** Where a line's label sits: its middle (one of a pair: on its own side of it, so the two labels never cover each other). */
-const labelAt = (s: Segment): Point => lerp(s, 0.5);
+/** Where a line's label sits: the middle of its label segment (one of a pair: on its own side of it, so the two labels never cover each other). */
+const labelAt = (r: Route): Point => labelPoint(r).point;
 
-/** The side of a pair's line its label goes on: the way the line is shifted from the centres' line. */
-function sideOf(a: Rect, b: Rect, s: Segment, offset: number): Side {
+/** The side of a pair's line its label goes on: the way its label segment is shifted from the unshifted route's. */
+function sideOf(a: Rect, b: Rect, r: Route, offset: number): Side {
   if (offset === 0) return 'on';
-  const c = segmentBetween(a, b, 0);
+  const c = routeBetween(a, b, 0);
   if (!c) return 'on';
-  const m = labelAt(s);
+  const { point: m, horizontal } = labelPoint(r);
   const o = labelAt(c);
-  return Math.abs(s.x2 - s.x1) >= Math.abs(s.y2 - s.y1) ? (m.y < o.y ? 'above' : 'below') : m.x < o.x ? 'left' : 'right';
+  return horizontal ? (m.y < o.y ? 'above' : 'below') : m.x < o.x ? 'left' : 'right';
+}
+
+/** A route's last segment, which the arrowhead sits on. */
+function lastSegment(r: Route): Segment {
+  const p = r.points[r.points.length - 2]!;
+  const q = r.points[r.points.length - 1]!;
+  return { x1: p.x, y1: p.y, x2: q.x, y2: q.y };
 }
 
 /** The visible line stops a little before the tip, under its arrowhead. */
@@ -97,8 +105,8 @@ function layout(world: World, boardId: string, rects: ReadonlyMap<string, Rect>)
     const b = rects.get(l.to);
     if (a && b) {
       const offset = keys.has(keyOf(l.to, l.from)) ? (l.from < l.to ? PAIR : -PAIR) : 0;
-      const s = segmentBetween(a, b, offset);
-      if (s) drawn.push({ key: keyOf(l.from, l.to), from: l.from, to: l.to, label: l.label, offset, side: sideOf(a, b, s, offset), s, at: labelAt(s) });
+      const route = routeBetween(a, b, offset);
+      if (route) drawn.push({ key: keyOf(l.from, l.to), from: l.from, to: l.to, label: l.label, offset, side: sideOf(a, b, route, offset), route, at: labelAt(route) });
       continue;
     }
     // One end here, the other on another board (lines reach only live cards).
@@ -187,13 +195,13 @@ export default function WorldLines({
         for (const { l, g, label } of parts) {
           const a = rectOf(l.from);
           const b = rectOf(l.to);
-          const s = a && b ? segmentBetween(a, b, l.offset) : null;
+          const r = a && b ? routeBetween(a, b, l.offset) : null;
           if (!g) continue;
-          g.style.display = s ? '' : 'none';
-          if (label) label.style.display = s ? '' : 'none';
-          if (!s) continue;
-          paintLine(g, s);
-          if (label) label.style.transform = translate(labelAt(s));
+          g.style.display = r ? '' : 'none';
+          if (label) label.style.display = r ? '' : 'none';
+          if (!r) continue;
+          paintLine(g, r);
+          if (label) label.style.transform = translate(labelAt(r));
         }
         for (const { t, stub, el } of tagParts) {
           const r = rectOf(t.card);
@@ -205,7 +213,7 @@ export default function WorldLines({
       };
     },
     pick(p, tolerance) {
-      return hitLine(p, now.current.drawn.map((l) => ({ id: l.key, s: l.s })), tolerance);
+      return hitLine(p, now.current.drawn.map((l) => ({ id: l.key, points: l.route.points })), tolerance);
     },
     draft(from, to) {
       const line = draftLine.current;
@@ -246,12 +254,12 @@ export default function WorldLines({
     <>
       <svg ref={svg} className="world-lines" aria-hidden="true" focusable="false">
         {drawn.map((l) => {
-          const v = shaft(l.s);
+          const end = lastSegment(l.route);
           return (
             <g key={l.key} data-line={l.key} className={`world-line-group${l.key === sel ? ' selected' : ''}${dimLine(l) ? ' dim' : ''}`}>
-              <line className="world-line-hit" x1={l.s.x1} y1={l.s.y1} x2={l.s.x2} y2={l.s.y2} />
-              <line className="world-line" x1={v.x1} y1={v.y1} x2={v.x2} y2={v.y2} />
-              <polygon className="world-line-head" points={arrowHead(l.s, HEAD)} style={{ transformOrigin: `${l.s.x2}px ${l.s.y2}px` }} />
+              <path className="world-line-hit" d={routePath(l.route)} />
+              <path className="world-line" d={routePath(l.route, HEAD / 2)} />
+              <polygon className="world-line-head" points={arrowHead(end, HEAD)} style={{ transformOrigin: `${end.x2}px ${end.y2}px` }} />
             </g>
           );
         })}
@@ -327,13 +335,14 @@ function setSeg(el: Element, s: Segment) {
   el.setAttribute('y2', String(s.y2));
 }
 
-/** Puts a drawn line (its group: the wide line, the visible one, the head) on a new segment. */
-function paintLine(g: SVGGElement, s: Segment) {
-  const [hit, line, head] = g.children as unknown as [SVGLineElement, SVGLineElement, SVGPolygonElement];
-  setSeg(hit, s);
-  setSeg(line, shaft(s));
-  head.setAttribute('points', arrowHead(s, HEAD));
-  head.style.transformOrigin = `${s.x2}px ${s.y2}px`;
+/** Puts a drawn line (its group: the wide path, the visible one, the head) on a new route. */
+function paintLine(g: SVGGElement, r: Route) {
+  const [hit, line, head] = g.children as unknown as [SVGPathElement, SVGPathElement, SVGPolygonElement];
+  const end = lastSegment(r);
+  hit.setAttribute('d', routePath(r));
+  line.setAttribute('d', routePath(r, HEAD / 2));
+  head.setAttribute('points', arrowHead(end, HEAD));
+  head.style.transformOrigin = `${end.x2}px ${end.y2}px`;
 }
 
 /** The label field at a line's middle: Enter or leaving it saves; Escape leaves the label as it was. `back`: focus goes back to the board. */
