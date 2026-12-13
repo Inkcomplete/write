@@ -47,37 +47,75 @@ type Item = Extract<Block, { kind: 'list' }>['items'][number];
 /** The indent of a line in columns, a tab counting as four. */
 const columns = (indent: string) => [...indent].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
 
+type ItemLine = { level: ListLevel; ordered: boolean; col: number; text: string };
+
 /**
- * Lines (the first an item line) as list items. An item two or more columns further in than the
- * item before it is one level deeper (a fourth level and below arrive at the third); a line that
- * is not an item goes on the text of the item before it, as a Markdown reader reads it.
+ * Reads item lines in order, keeping the levels and the numbering. An item two or more columns
+ * further in than the item before it is one level deeper (a fourth level and below arrive at the
+ * third). A numbered line is an item only when its number is the next one at its level (1, 2, 3…
+ * in each list, written without a leading zero): otherwise (`1984. That year`, a list from 5) it is
+ * not an item, so every character of it stays text.
+ */
+class ItemReader {
+  private indents: number[] = [];
+  /** For each open level, the last item's number, or 0 when it was a bullet. */
+  private numbers: number[] = [];
+
+  read(line: string): ItemLine | null {
+    const m = ITEM.exec(line);
+    if (!m) return null;
+    const col = columns(m[1]!);
+    const indents = [...this.indents];
+    while (indents.length > 1 && col < indents[indents.length - 1]!) indents.pop();
+    if (!indents.length) indents.push(col);
+    else if (col >= indents[indents.length - 1]! + 2 && indents.length < 3) indents.push(col);
+    const level = indents.length - 1;
+    const ordered = m[3] !== undefined;
+    // The level's list goes on only while the levels above it stay open (a new level starts afresh).
+    const before = level < this.indents.length ? this.numbers[level] : undefined;
+    const number = before ? before + 1 : 1;
+    if (ordered && m[3] !== String(number)) return null;
+    this.indents = indents;
+    this.numbers = this.numbers.slice(0, level);
+    this.numbers[level] = ordered ? number : 0;
+    return { level: level as ListLevel, ordered, col, text: m[4] ?? '' };
+  }
+}
+
+/**
+ * Lines (the first an item line) as list items. A line that is not an item goes on the text of the
+ * item before it, as a Markdown reader reads it.
  */
 function listOf(lines: readonly string[]): Item[] {
   const items: Item[] = [];
-  const indents: number[] = [];
+  const reader = new ItemReader();
   for (const line of lines) {
-    const m = ITEM.exec(line);
-    if (!m) {
+    const it = reader.read(line);
+    if (!it) {
       const last = items[items.length - 1]!;
       last.md = `${last.md} ${line.trim()}`.trim();
       continue;
     }
-    const col = columns(m[1]!);
-    while (indents.length > 1 && col < indents[indents.length - 1]!) indents.pop();
-    if (!indents.length) indents.push(col);
-    else if (col >= indents[indents.length - 1]! + 2 && indents.length < 3) indents.push(col);
-    const text = (m[4] ?? '').replace(/^[ \t]+|[ \t]+$/g, '');
+    const text = it.text.replace(/^[ \t]+|[ \t]+$/g, '');
     // The Markdown export writes an empty item as `&nbsp;`, and one of only white space with `&nbsp;` before it.
     const md = /^&nbsp;[^\S \t]*$/u.test(text) ? text.slice('&nbsp;'.length) : text;
-    items.push({ level: (indents.length - 1) as ListLevel, ordered: m[3] !== undefined, md });
+    items.push({ level: it.level, ordered: it.ordered, md });
   }
   return items.map((it) => ({ ...it, md: inlineMd(it.md) }));
+}
+
+/** Whether a list starts at `lines[i]`: it is a first item, and the next line is an item too. */
+function listStartsAt(lines: readonly string[], i: number): boolean {
+  const reader = new ItemReader();
+  if (!reader.read(lines[i]!)) return false;
+  return i + 1 < lines.length && reader.read(lines[i + 1]!) !== null;
 }
 
 /**
  * Reads Markdown into blocks. Paragraph text is passed through as inline Markdown (see inlineMd).
  * With `lists` (the default), a run of lines that holds two item lines in a row becomes a list from
- * the first of them; the lines before it are a paragraph. A lone item line, and items with blank
+ * the first of them; the lines before it are a paragraph. A numbered line is an item only when it
+ * counts on from the item before it (see ItemReader). A lone item line, and items with blank
  * lines between them, stay paragraphs. A `<!-- list -->` or `<!-- end list -->` line that starts a
  * block is no text; after a list (the Markdown export writes the end marker between two lists of
  * one kind) the item lines after the end marker are a list even when there is only one.
@@ -93,11 +131,10 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
   };
   const endParagraph = () => {
     if (!lines.length) return;
-    const isItem = (i: number) => ITEM.test(lines[i] ?? '\n');
     let start = -1;
     if (lists) {
-      if (afterEnd && isItem(0)) start = 0;
-      else for (let i = 0; i + 1 < lines.length && start < 0; i++) if (isItem(i) && isItem(i + 1)) start = i;
+      if (afterEnd && new ItemReader().read(lines[0]!)) start = 0;
+      else for (let i = 0; i + 1 < lines.length && start < 0; i++) if (listStartsAt(lines, i)) start = i;
     }
     if (start < 0) paragraph(lines);
     else {

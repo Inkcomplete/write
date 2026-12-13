@@ -104,6 +104,34 @@ describe('markdownToBlocks: lists', () => {
   });
 });
 
+describe('markdownToBlocks: numbers that do not count 1, 2, 3 are text', () => {
+  it('years at the start of lines keep every character, in one paragraph', () => {
+    expect(markdownToBlocks('In\n1984. That year\n2001. Another')).toEqual([{ kind: 'p', text: 'In 1984. That year 2001. Another' }]);
+  });
+
+  it('a list that starts at 5 stays text', () => {
+    expect(markdownToBlocks('5. five\n6. six')).toEqual([{ kind: 'p', text: '5. five 6. six' }]);
+  });
+
+  it('1. and 1) counting up are lists', () => {
+    expect(markdownToBlocks('1. a\n2. b')).toEqual([{ kind: 'list', items: [item(0, true, 'a'), item(0, true, 'b')] }]);
+    expect(markdownToBlocks('1) a\n2) b')).toEqual([{ kind: 'list', items: [item(0, true, 'a'), item(0, true, 'b')] }]);
+  });
+
+  it('nested numbered levels each count from 1', () => {
+    expect(markdownToBlocks('1. a\n    1. b\n    2. c\n        1. d\n2. e\n    1. f')).toEqual([
+      { kind: 'list', items: [item(0, true, 'a'), item(1, true, 'b'), item(1, true, 'c'), item(2, true, 'd'), item(0, true, 'e'), item(1, true, 'f')] },
+    ]);
+  });
+
+  it('a number out of step inside a list is text on the item before it', () => {
+    expect(markdownToBlocks('1. a\n2. b\n4. c')).toEqual([{ kind: 'list', items: [item(0, true, 'a'), item(0, true, 'b 4. c')] }]);
+    expect(markdownToBlocks('- a\n- b\n1984. c')).toEqual([{ kind: 'list', items: [item(0, false, 'a'), item(0, false, 'b 1984. c')] }]);
+    // A leading zero is not the number written by a list.
+    expect(markdownToBlocks('01. a\n02. b')).toEqual([{ kind: 'p', text: '01. a 02. b' }]);
+  });
+});
+
 describe('Markdown export, then import, gives the stored body back', () => {
   it('nested lists, two lists of one kind that meet, an empty item, strike and underline', () => {
     const stored = [
