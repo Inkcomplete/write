@@ -595,7 +595,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
         )}
         <HistoryNotice />
         {view === 'world' ? (
-          <WorldView projectId={projectId} kind={manifest.kind} />
+          <WorldView key={projectId} projectId={projectId} kind={manifest.kind} />
         ) : view === 'notes' ? (
           <ProcrastinoteView />
         ) : view === 'corkboard' ? (

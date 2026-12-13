@@ -6,16 +6,16 @@
 import { createContext } from 'react';
 import { useWorld } from './useWorld';
 import { cardsSaid, STATE_LABELS } from './worldWords';
-import { createUndoStack, type UndoStack } from './worldUndo';
+import { createUndoStack, type UndoResult, type UndoStack } from './worldUndo';
 import { newId } from '../project/ids';
 import { CARD_W, areaOf, freeSpot } from '../world/layout';
 import type { World, WorldArea, WorldBoard } from '../world/model';
-import type { CardState, CardWidth, Rect } from '../world/types';
+import type { CardState, Rect } from '../world/types';
 import type { ProjectStore } from '../store/projectStore';
 
 export interface WorldUi {
   /** Says what happened on the status line; `undo` puts an Undo button beside it. */
-  say(text: string, undo?: () => Promise<void>): void;
+  say(text: string, undo?: () => Promise<UndoResult>): void;
   /** Opens a card in the side panel (its board opened too); `fresh`: a new card, its title selected. */
   showCard(id: string, fresh?: boolean): void;
   /** Once the screen has drawn what changed, focuses the first of `selectors` that is there (never <body>). */
@@ -45,8 +45,8 @@ export function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown
     .then((done) => {
       if (done !== null) {
         ui.undo.push({
-          undo: async () => void (await act().act(back)),
-          redo: async () => void (await act().act(change)),
+          undo: async () => applied(await act().act(back)),
+          redo: async () => applied(await act().act(change)),
         });
       }
       return done;
@@ -55,8 +55,14 @@ export function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown
   return pending;
 }
 
-/** The Undo beside a sentence on the status line: the latest step on the stack. */
-const undoLatest = (ui: WorldUi) => async () => void (await ui.undo.undo());
+/** A step's half could be applied: it did not fail (null) or say it could not (false). */
+const applied = (r: unknown): boolean => r !== null && r !== false;
+
+/** The Undo beside a sentence on the status line: the step that sentence is about (the latest now), and only that one. */
+const undoLatest = (ui: WorldUi) => {
+  const step = ui.undo.latest();
+  return async (): Promise<UndoResult> => (step ? ui.undo.undo(step) : false);
+};
 
 /** `3 cards` or `1 card`. */
 export const cardsCount = (n: number): string => (n === 1 ? '1 card' : `${n.toLocaleString('en-US')} cards`);
@@ -68,7 +74,16 @@ export async function trashCards(world: World, ids: string[], ui: WorldUi): Prom
     ui,
     (s, p) => s.trashCards(p, ids).then(() => true),
     async (s, p) => {
-      for (const id of ids) await s.restoreCard(p, id);
+      // Each card on its own: one that cannot come back (restored meanwhile) does not keep the rest away.
+      let all = true;
+      for (const id of ids) {
+        try {
+          await s.restoreCard(p, id);
+        } catch {
+          all = false;
+        }
+      }
+      return all;
     },
   );
   if (!done) return false;
@@ -131,12 +146,6 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
   const done = await withUndo(ui, (s, p) => s.placeCards(p, ids.map((id) => ({ id, state }))), (s, p) => s.placeCards(p, before));
   if (done !== null) ui.say(`Marked ${cardsSaid(world, ids)} as ${STATE_LABELS[state]}.`);
   return done !== null;
-}
-
-/** Changes one card's width; undone like a state. */
-export async function setCardWidth(world: World, id: string, width: CardWidth, ui: WorldUi): Promise<boolean> {
-  const was = world.cards.get(id)?.width ?? 'm';
-  return (await withUndo(ui, (s, p) => s.placeCards(p, [{ id, width }]), (s, p) => s.placeCards(p, [{ id, width: was }]))) !== null;
 }
 
 /** Adds `Untitled card` to a board at a place; undoing it moves it to the trash, redoing brings it back. Resolves its id. */

@@ -152,6 +152,21 @@ describe('the Outline', () => {
     expect(seen.filter((t) => t === '').length).toBeGreaterThan(0);
   });
 
+  it('an Undo that can no longer apply in full restores what it can and says so', async () => {
+    const a = await card('Devourers', 80, 80);
+    const b = await card('Salt', 400, 80);
+    const outline = await openOutline();
+    await userEvent.click(await within(outline).findByRole('checkbox', { name: 'Select “Devourers”' }));
+    await userEvent.click(within(outline).getByRole('checkbox', { name: 'Select “Salt”' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Selected cards' })).getByRole('button', { name: 'Move to trash' }));
+    expect(await screen.findByText('Moved 2 cards to the trash.')).toBeVisible();
+    // Restored from the Trash screen (another tab, say) before Undo is pressed.
+    await store.restoreCard(pid, a);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    await waitFor(async () => expect((await world()).cards.get(b)!.bin).toBe('no'));
+  });
+
   it('ticking two rows and Move to trash trashes both, with Undo', async () => {
     const a = await card('Devourers', 80, 80);
     const b = await card('Salt', 400, 80);

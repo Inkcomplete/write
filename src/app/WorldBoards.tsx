@@ -66,9 +66,7 @@ export default function WorldBoards({
     if (!done) return;
     // The open board's button (another, once this one has gone), or Add a board when none is left.
     ui.focus(['[data-board-button][aria-current="true"]', `#${CSS.escape(selectId)}`, '.world-add-board', '.world-empty .btn-primary']);
-    ui.say(`Moved the board “${board.name}” to the trash${n ? `, with its ${cardsCount(n)}` : ''}.`, async () => {
-      await useWorld.getState().act((s, p) => s.restoreBoard(p, board.id));
-    });
+    ui.say(`Moved the board “${board.name}” to the trash${n ? `, with its ${cardsCount(n)}` : ''}.`, async () => (await useWorld.getState().act((s, p) => s.restoreBoard(p, board.id))) !== null || 'failed');
   };
   const rename = async (board: WorldBoard, name: string | null) => {
     onRenamed();

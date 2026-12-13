@@ -5,17 +5,23 @@
 import { useEffect, useState } from 'react';
 
 export interface UndoStep {
-  undo(): Promise<void>;
-  redo(): Promise<void>;
+  /** False when it could no longer be applied (in full). */
+  undo(): Promise<boolean | void>;
+  redo(): Promise<boolean | void>;
 }
+
+/** What an undo or redo did: true, false (nothing to do), or 'failed' (the step could not be applied; it is dropped). */
+export type UndoResult = boolean | 'failed';
 
 export interface UndoStack {
   push(step: UndoStep): void;
   /** A change on its way (it pushes its step when done): undo and redo wait for it first. */
   after(pending: Promise<unknown>): void;
-  /** Undoes the latest step; false when there is none. Calls run one after another, never at once. */
-  undo(): Promise<boolean>;
-  redo(): Promise<boolean>;
+  /** Undoes the latest step (with `only`, only while that step is the latest); false when there is none. Calls run one after another, never at once. */
+  undo(only?: UndoStep): Promise<UndoResult>;
+  redo(): Promise<UndoResult>;
+  /** The latest step, or null. */
+  latest(): UndoStep | null;
   clear(): void;
 }
 
@@ -24,15 +30,20 @@ export function createUndoStack(limit = 100): UndoStack {
   let undone: UndoStep[] = [];
   // Each undo or redo waits for the one before it, so a quick Ctrl+Z Ctrl+Z undoes two steps in order.
   let queue: Promise<unknown> = Promise.resolve();
-  const run = (from: () => UndoStep[], to: () => UndoStep[], half: 'undo' | 'redo'): Promise<boolean> => {
-    const next = queue.then(async () => {
-      const step = from().pop();
+  const run = (from: () => UndoStep[], to: () => UndoStep[], half: 'undo' | 'redo', only?: UndoStep): Promise<UndoResult> => {
+    const next = queue.then(async (): Promise<UndoResult> => {
+      const list = from();
+      if (only && list[list.length - 1] !== only) return false;
+      const step = list.pop();
       if (!step) return false;
+      let ok = true;
       try {
-        await step[half]();
+        ok = (await step[half]()) !== false;
       } catch (e) {
         console.error(e);
+        ok = false;
       }
+      if (!ok) return 'failed';
       to().push(step);
       return true;
     });
@@ -48,7 +59,8 @@ export function createUndoStack(limit = 100): UndoStack {
     after(pending) {
       queue = queue.then(() => pending).catch(() => undefined);
     },
-    undo: () => run(() => done, () => undone, 'undo'),
+    undo: (only) => run(() => done, () => undone, 'undo', only),
+    latest: () => done[done.length - 1] ?? null,
     redo: () => run(() => undone, () => done, 'redo'),
     clear() {
       done = [];

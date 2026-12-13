@@ -8,7 +8,7 @@ import WorldBoards from './WorldBoards';
 import WorldOutline from './WorldOutline';
 import WorldCardPanel from './WorldCardPanel';
 import WorldBoard from './WorldBoard';
-import { useWorldUndo } from './worldUndo';
+import { useWorldUndo, type UndoResult } from './worldUndo';
 import { useWideEnough } from './PinnedPanels';
 import { useProject } from './useProject';
 import { useWorld } from './useWorld';
@@ -20,7 +20,7 @@ import { flushPendingSave } from './autosave';
 import type { ProjectKind } from '../project/types';
 import './world.css';
 
-type Said = { text: string; undo?: () => Promise<void>; next?: Said };
+type Said = { text: string; undo?: () => Promise<UndoResult>; next?: Said };
 
 /** A text field or the editor: Ctrl+Z there is its own. */
 function typing(target: EventTarget | null): boolean {
@@ -28,6 +28,13 @@ function typing(target: EventTarget | null): boolean {
   if (target.isContentEditable || target.closest('[contenteditable="true"]')) return true;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   return target instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(target.type);
+}
+
+/** What the status line says after an undo or a redo. */
+function undoSaid(half: 'undo' | 'redo', done: UndoResult): string {
+  if (done === 'failed') return half === 'undo' ? 'That could not be undone.' : 'That could not be redone.';
+  if (half === 'undo') return done ? 'Undone.' : 'Nothing to undo.';
+  return done ? 'Redone.' : 'Nothing to redo.';
 }
 
 export default function WorldView({ projectId }: { projectId: string; kind?: ProjectKind }) {
@@ -95,8 +102,10 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
         ...stack,
         push(step) {
           stack.push(step);
-          // An Undo on the status line takes back the latest step only: a newer step takes its place.
-          setSaid((s) => (s?.undo ? { text: s.text } : s));
+          // An Undo on the status line takes back the latest step only: a newer step takes its place,
+          // also from a sentence not drawn yet.
+          const bare = (x: Said | undefined): Said | undefined => x && { text: x.text, ...(x.next ? { next: bare(x.next) } : {}) };
+          setSaid((s) => (s && (s.undo || s.next?.undo) ? bare(s)! : s));
         },
       },
     }),
@@ -154,9 +163,14 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   // typed is saved first, then the panel closes, before a sync pass could close it mid-word.
   const panelCard = panel ? world.cards.get(panel.cardId) : undefined;
   const panelDead = !!panel && ready && (!panelCard || (!isLive(world, panelCard) && !world.unplaced.includes(panel.cardId)));
+  const panelNow = useRef(panel);
+  panelNow.current = panel;
   useEffect(() => {
-    if (!panelDead) return;
+    if (!panelDead || !panel) return;
+    const dead = panel.cardId;
     void flushPendingSave().finally(() => {
+      // Another card opened meanwhile: its panel stays.
+      if (panelNow.current?.cardId !== dead) return;
       // Focus moves only from inside the panel (or from nowhere); where the writer already is, it stays.
       const at = document.activeElement;
       if (!at || at === document.body || root.current?.querySelector('.world-panel')?.contains(at)) closePanel();
@@ -173,7 +187,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     if (typing(e.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
     e.preventDefault();
     const redo = e.shiftKey;
-    void (redo ? stack.redo() : stack.undo()).then((done) => ui.say(redo ? (done ? 'Redone.' : 'Nothing to redo.') : done ? 'Undone.' : 'Nothing to undo.'));
+    void (redo ? stack.redo() : stack.undo()).then((done) => ui.say(undoSaid(redo ? 'redo' : 'undo', done)));
   };
 
   const addBoard = async () => {
@@ -227,9 +241,8 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
               type="button"
               onClick={() => {
                 const undo = said.undo!;
-                ui.say('Undone.');
                 pendingFocus.current = [`#${CSS.escape(headingId)}`];
-                void undo();
+                void undo().then((done) => ui.say(undoSaid('undo', done)));
               }}
             >
               Undo

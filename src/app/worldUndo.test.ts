@@ -81,4 +81,24 @@ describe('the undo stack', () => {
     expect(await stack.undo()).toBe(true);
     expect(log).toEqual(['undo b', 'undo a']);
   });
+
+  it('a step that can no longer apply is said to have failed and leaves the stack', async () => {
+    const stack = createUndoStack();
+    stack.push({ undo: async () => false, redo: async () => true });
+    expect(await stack.undo()).toBe('failed');
+    expect(await stack.redo()).toBe(false);
+  });
+
+  it('undo(step) undoes only that step, and only while it is the latest', async () => {
+    const log: string[] = [];
+    const stack = createUndoStack();
+    stack.push(step(log, 'a'));
+    const a = stack.latest()!;
+    stack.push(step(log, 'b'));
+    expect(await stack.undo(a)).toBe(false);
+    expect(log).toEqual([]);
+    expect(await stack.undo()).toBe(true);
+    expect(await stack.undo(a)).toBe(true);
+    expect(log).toEqual(['undo b', 'undo a']);
+  });
 });
