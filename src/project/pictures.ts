@@ -38,6 +38,11 @@ const UNESCAPE_RE = /\\([!-/:-@[-`{-~])/g;
  * each `](images/` from the last back, each tried in constant time.
  */
 export function parsePictureLine(line: string): PictureLine | null {
+  return readPictureLine(line)?.picture ?? null;
+}
+
+/** parsePictureLine, with where the line's path part `](images/<id>.<ext>` starts and ends. */
+function readPictureLine(line: string): { picture: PictureLine; at: number; after: number } | null {
   if (!line.startsWith('![') || !line.endsWith(')') || !line.includes(PATH_START) || LINE_BREAK.test(line)) return null;
   const captioned = line.endsWith('")');
   for (let at = line.lastIndexOf(PATH_START); at >= 2; at = line.lastIndexOf(PATH_START, at - 1)) {
@@ -48,9 +53,45 @@ export function parsePictureLine(line: string): PictureLine | null {
     if (!bare && !(captioned && line.startsWith(' "', after) && after + 4 <= line.length)) continue;
     const out: PictureLine = { description: unescape(line.slice(2, at)), id: m[1]!, ext: m[2] as PictureExt };
     if (!bare) out.caption = unescape(line.slice(after + 2, -2));
-    return out;
+    return { picture: out, at, after };
   }
   return null;
+}
+
+/** A picture file: its id and extension. */
+export interface PictureFile {
+  id: string;
+  ext: PictureExt;
+}
+
+/**
+ * The line with its path changed from picture `from` to picture `to` (Replace picture…), or null
+ * when the line is not a picture line of `from`. Only the path part changes: the description and
+ * caption keep every byte as written.
+ */
+export function repointPictureLine(line: string, from: PictureFile, to: PictureFile): string | null {
+  const read = readPictureLine(line);
+  if (!read || read.picture.id !== from.id || read.picture.ext !== from.ext) return null;
+  if (!isAppId(to.id) || (to.ext !== 'jpg' && to.ext !== 'png')) throw new Error(`Not a picture: ${to.id}.${String(to.ext)}`);
+  return `${line.slice(0, read.at)}](${picturePath(to.id, to.ext)}${line.slice(read.after)}`;
+}
+
+/**
+ * The text with every picture line of `from` that is alone in its paragraph (the lines that show
+ * the picture) pointed at `to`, and how many there were. Every other byte of the text stays; a
+ * text without such a line comes back as the same string.
+ */
+export function repointPictures(markdown: string, from: PictureFile, to: PictureFile): { text: string; count: number } {
+  if (!markdown.includes(PATH_START)) return { text: markdown, count: 0 };
+  const { lines, ends } = splitLines(markdown);
+  let count = 0;
+  eachPictureParagraph(lines, (i) => {
+    const next = repointPictureLine(lines[i]!, from, to);
+    if (next === null) return;
+    lines[i] = next;
+    count++;
+  });
+  return count ? { text: lines.map((l, i) => l + (ends[i] ?? '')).join(''), count } : { text: markdown, count: 0 };
 }
 
 /** Whether the line is exactly a picture line. */

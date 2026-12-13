@@ -12,7 +12,7 @@ import Dexie from 'dexie';
 // it, so listing, sizing and thinning never read a text (F29).
 
 /** Why a version was kept (constraints, "Reasons"; `import` is for project.json only). */
-export type KeepReason = 'writing' | 'pull' | 'remote-delete' | 'conflict' | 'assistant' | 'restore' | 'replace' | 'import';
+export type KeepReason = 'writing' | 'pull' | 'remote-delete' | 'conflict' | 'assistant' | 'restore' | 'replace' | 'picture' | 'import';
 
 /** An earlier text of an item, as it is listed (without its text). */
 export interface Version {
