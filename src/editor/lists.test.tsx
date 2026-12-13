@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import type { Editor } from '@tiptap/core';
+import type { Editor, JSONContent } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import SceneEditor from './SceneEditor';
@@ -345,7 +345,8 @@ describe('the list commands over seeded random documents and selections (Task 4 
       const once = docToMd(editor.getJSON());
       expect(words(once), where).toBe(words(body));
       expect(docToMd(mdToDoc(once)), where).toBe(once);
-      expect(mdToDoc(once), where).toEqual(mdToDoc(docToMd(editor.getJSON())));
+      // What is saved reads back as the document the editor holds.
+      expect(shape(mdToDoc(once)), where).toEqual(shape(editor.getJSON()));
       expect(lists(editor.state.doc).every((l) => l.level <= MAX_LEVEL), where).toBe(true);
       if (plain && !body.includes(PIC)) {
         act(() => {
@@ -356,6 +357,15 @@ describe('the list commands over seeded random documents and selections (Task 4 
     }
   });
 });
+
+/** A document without attributes (a list's `start` and `type`, a mark's), to compare what a body reads as with the editor's own. */
+function shape(node: JSONContent): JSONContent {
+  const out: JSONContent = { type: node.type };
+  if (node.text !== undefined) out.text = node.text;
+  if (node.marks?.length) out.marks = node.marks.map((m) => ({ type: m.type }));
+  if (node.content?.length) out.content = node.content.map(shape);
+  return out;
+}
 
 /** Every list node of the document: its kind, its level (how many items hold it) and how many items it has. */
 function lists(doc: PmNode): { type: string; level: number; items: number }[] {
