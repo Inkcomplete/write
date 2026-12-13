@@ -187,6 +187,37 @@ describe('planWorldImport', () => {
     expect(plan.boards[1]!.cards[0]!.body).toBe('**Part two**\n\nWet.');
   });
 
+  it('a heading cut to 200 characters keeps every word: in full, bold, at the start of its card’s text', () => {
+    const long = Array.from({ length: 50 }, (_, i) => `word${i}`).join(' ');
+    expect(long.length).toBeGreaterThan(300);
+    const plan = planWorldImport([h(2, 'Magic'), h(3, long), p('Hungry.'), h(3, 'Salt'), h(2, 'Places'), h(3, 'Harbour')], 'x.md');
+    const card = plan.boards[0]!.cards[0]!;
+    expect(Array.from(card.title).length).toBeLessThanOrEqual(200);
+    expect(long.startsWith(card.title)).toBe(true);
+    expect(card.body).toBe(`**${long}**\n\nHungry.`);
+    for (const w of long.split(' ')) expect(card.body).toContain(w);
+    // A heading short enough is not repeated.
+    expect(plan.boards[0]!.cards[1]!.body).toBe('');
+  });
+
+  it('a board name cut to 200 characters keeps every word at the start of the board’s first card', () => {
+    const long = Array.from({ length: 50 }, (_, i) => `place${i}`).join(' ');
+    const plan = planWorldImport([h(2, 'Magic'), h(3, 'Devourers'), h(2, long), h(3, 'Harbour'), p('Wet.'), h(3, 'Flats')], 'x.md');
+    expect(Array.from(plan.boards[1]!.name).length).toBeLessThanOrEqual(200);
+    expect(long.startsWith(plan.boards[1]!.name)).toBe(true);
+    expect(plan.boards[1]!.cards[0]!.body).toBe(`**${long}**\n\nWet.`);
+    for (const w of long.split(' ')) expect(plan.boards[1]!.cards[0]!.body).toContain(w);
+    // One level of headings: the one board is named after the heading above them.
+    const one = planWorldImport([h(1, long), h(2, 'a'), p('A.'), h(2, 'b')], 'x.md');
+    expect(one.boards[0]!.cards[0]!.body).toBe(`**${long}**\n\nA.`);
+    // No repeated level: the one card holds it.
+    const single = planWorldImport([h(1, long), p('All of it.')], 'x.md');
+    expect(single.boards[0]!.cards[0]!.body).toBe(`**${long}**\n\nAll of it.`);
+    // A board heading with no card under it still keeps its words, in a card named as the board.
+    const bare = planWorldImport([h(2, 'Magic'), h(3, 'Devourers'), h(2, long)], 'x.md');
+    expect(bare.boards[1]!.cards).toEqual([{ title: bare.boards[1]!.name, body: `**${long}**` }]);
+  });
+
   it('titles lose their struck-through and underscore emphasis markers; an underscore inside a word stays', () => {
     const plan = planWorldImport([h(1, 'Magic ~~old~~'), h(2, '_Devourers_ and __salt__'), p('x'), h(2, 'snake\\_case and a_b'), p('y')], 'bible.md');
     expect(names(plan)).toEqual([['Magic old', ['Devourers and salt', 'snake_case and a_b']]]);

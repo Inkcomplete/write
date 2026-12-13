@@ -7,7 +7,9 @@
 // scene's (D9 as revised in Task 11). A heading above the board level (it occurs once) may name the first card or the one
 // board; that one, and a document title at the very top, make nothing. Any other heading above the
 // board level is kept as a bold paragraph at the start of the next card (with no next card, at the
-// end of the last), so no heading of the document is lost.
+// end of the last), so no heading of the document is lost. A title or name cut to 200 characters
+// keeps its words too: the heading in full, bold, at the start of that card's text (for a board's
+// name, of the board's first card).
 import { plainTitle, sceneBody } from '../io/splitManuscript';
 import type { RichBlock } from '../io/importRich';
 
@@ -33,6 +35,11 @@ function plainWords(text: string, fallback: string): string {
 function title(text: string): string {
   const plain = plainWords(text, UNTITLED);
   return Array.from(plain).slice(0, TITLE_MAX).join('').trim() || UNTITLED;
+}
+
+/** A heading whose title is cut to 200 characters: its full plain words in bold, to go at the start of a card's text; null when not cut. */
+function cutWords(text: string): string | null {
+  return Array.from(plainWords(text, UNTITLED)).length > TITLE_MAX ? boldParagraph(text) : null;
 }
 
 /** A deeper heading inside a card's text: its plain words in bold. */
@@ -76,7 +83,8 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
     // No level repeats: one board, one card, all the text.
     const top = topHeading(blocks, 7);
     const name = top ? title(top.text) : fileTitle(fileName);
-    const paras = blocks.flatMap((b) => (b === top ? [] : paraOf(b)));
+    const lead = top ? cutWords(top.text) : null;
+    const paras = [...(lead ? [lead] : []), ...blocks.flatMap((b) => (b === top ? [] : paraOf(b)))];
     return { boards: [{ name, cards: [{ title: name, body: sceneBody(paras) }] }], shape: 'no-headings' };
   }
 
@@ -84,22 +92,26 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
   const above = topHeading(blocks, boardLevel);
   const firstTitle = above ? title(above.text) : fileTitle(fileName);
   type Card = { title: string; paras: Para[] };
-  const boards: { name: string; cards: Card[] }[] = [];
+  // `lead`: the board's name was cut, its full words go at the start of its first card.
+  type Board = { name: string; cards: Card[]; lead: string | null };
+  const boards: Board[] = [];
   // Cards before the first board heading: they go first on the first board.
   const early: Card[] = [];
-  let board: { name: string; cards: Card[] } | null = null;
+  let board: Board | null = null;
   let card: Card | null = null;
   // Headings above the board level waiting for the card they go at the start of.
   let pending: string[] = [];
-  const startCard = (t: string): Card => {
-    const made: Card = { title: t, paras: pending };
+  /** A card titled from a heading's `text`: when its title is cut, the heading's full words start its text. */
+  const startCard = (t: string, text?: string): Card => {
+    const lead = text === undefined ? null : cutWords(text);
+    const made: Card = { title: t, paras: [...(lead ? [lead] : []), ...pending] };
     pending = [];
     card = made;
     (board ? board.cards : early).push(made);
     return made;
   };
   const text = (para: Para) => {
-    const into = card ?? startCard(board ? board.name : firstTitle);
+    const into = card ?? (board ? startCard(board.name) : startCard(firstTitle, above?.text));
     into.paras.push(...pending, para);
     pending = [];
   };
@@ -119,11 +131,11 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
 
   if (cardLevel === undefined) {
     // One level of headings: one board, a card per heading.
-    board = { name: firstTitle, cards: [] };
+    board = { name: firstTitle, cards: [], lead: above ? cutWords(above.text) : null };
     boards.push(board);
     for (const b of blocks) {
       if (b.kind !== 'h') paraOf(b).forEach(text);
-      else if (b.level === boardLevel) startCard(title(b.text));
+      else if (b.level === boardLevel) startCard(title(b.text), b.text);
       else if (b.level < boardLevel) aboveBoards(b);
       else if (b.level > boardLevel) {
         const bold = boldParagraph(b.text);
@@ -136,10 +148,10 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
       if (b.kind !== 'h') paraOf(b).forEach(text);
       else if (b.level < boardLevel) aboveBoards(b);
       else if (b.level === boardLevel) {
-        board = { name: title(b.text), cards: [] };
+        board = { name: title(b.text), cards: [], lead: cutWords(b.text) };
         boards.push(board);
         card = null;
-      } else if (b.level === cardLevel) startCard(title(b.text));
+      } else if (b.level === cardLevel) startCard(title(b.text), b.text);
       else {
         const bold = boldParagraph(b.text);
         if (bold) text(bold);
@@ -152,6 +164,12 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
     const last = boards.at(-1)!;
     const end = last.cards.at(-1) ?? (last.cards.push({ title: last.name, paras: [] }), last.cards.at(-1)!);
     end.paras.push(...pending);
+  }
+  // A board name that was cut: its full words at the start of its first card (one named as the board when it has none).
+  for (const b of boards) {
+    if (!b.lead) continue;
+    const first = b.cards[0] ?? (b.cards.push({ title: b.name, paras: [] }), b.cards[0]!);
+    first.paras.unshift(b.lead);
   }
   return {
     boards: boards.map((b) => ({ name: b.name, cards: b.cards.map((c) => ({ title: c.title, body: sceneBody(c.paras) })) })),
