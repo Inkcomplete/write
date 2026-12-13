@@ -38,15 +38,21 @@ type Change<T> = (store: ProjectStore, projectId: string) => Promise<T>;
  * Runs `change`; when it is done (not null), pushes a step that runs `back` to undo it and `change`
  * again to redo it. Resolves what `change` resolved, or null when it failed.
  */
-export async function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown>): Promise<T | null> {
-  const done = await act().act(change);
-  if (done !== null) {
-    ui.undo.push({
-      undo: async () => void (await act().act(back)),
-      redo: async () => void (await act().act(change)),
+export function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown>): Promise<T | null> {
+  // A Ctrl+Z pressed before the change is written waits for its step, and undoes that one.
+  const pending = act()
+    .act(change)
+    .then((done) => {
+      if (done !== null) {
+        ui.undo.push({
+          undo: async () => void (await act().act(back)),
+          redo: async () => void (await act().act(change)),
+        });
+      }
+      return done;
     });
-  }
-  return done;
+  ui.undo.after(pending);
+  return pending;
 }
 
 /** The Undo beside a sentence on the status line: the latest step on the stack. */
@@ -134,14 +140,19 @@ export async function setCardWidth(world: World, id: string, width: CardWidth, u
 }
 
 /** Adds `Untitled card` to a board at a place; undoing it moves it to the trash, redoing brings it back. Resolves its id. */
-export async function addCard(ui: WorldUi, boardId: string, at: { x: number; y: number }): Promise<string | null> {
-  const id = await act().act((s, p) => s.createCard(p, { boardId, title: 'Untitled card', x: Math.round(at.x), y: Math.round(at.y) }));
-  if (!id) return null;
-  ui.undo.push({
-    undo: async () => void (await act().act((s, p) => s.trashCards(p, [id]))),
-    redo: async () => void (await act().act((s, p) => s.restoreCard(p, id))),
-  });
-  return id;
+export function addCard(ui: WorldUi, boardId: string, at: { x: number; y: number }): Promise<string | null> {
+  const pending = act()
+    .act((s, p) => s.createCard(p, { boardId, title: 'Untitled card', x: Math.round(at.x), y: Math.round(at.y) }))
+    .then((id) => {
+      if (!id) return null;
+      ui.undo.push({
+        undo: async () => void (await act().act((s, p) => s.trashCards(p, [id]))),
+        redo: async () => void (await act().act((s, p) => s.restoreCard(p, id))),
+      });
+      return id;
+    });
+  ui.undo.after(pending);
+  return pending;
 }
 
 /** Adds `Untitled area` to a board; resolves its id. */

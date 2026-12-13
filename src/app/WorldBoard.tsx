@@ -651,6 +651,8 @@ export default function WorldBoard({
   // ---- Keyboard -------------------------------------------------------------------------------
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
+    // Ctrl/Cmd+Z (handled by the view) takes back a run of Alt+arrow moves still waiting: it is written first.
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && run.current) commitRun();
     if (e.ctrlKey || e.metaKey || t.closest('input, [data-menu-root]')) return;
     const id = t.dataset.worldCard;
     const dir = ARROWS[e.key];

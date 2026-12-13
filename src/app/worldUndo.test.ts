@@ -65,4 +65,20 @@ describe('the undo stack', () => {
     expect(await second).toBe(true);
     expect(log).toEqual(['undo b', 'undo slow']);
   });
+
+  it('undo waits for a change on its way and undoes that one', async () => {
+    const log: string[] = [];
+    const stack = createUndoStack();
+    stack.push(step(log, 'a'));
+    let finish = () => {};
+    stack.after(new Promise<void>((r) => (finish = () => (stack.push(step(log, 'b')), r()))));
+    const undone = stack.undo();
+    finish();
+    expect(await undone).toBe(true);
+    expect(log).toEqual(['undo b']);
+    // A change that fails does not stop the stack.
+    stack.after(Promise.reject(new Error('no')));
+    expect(await stack.undo()).toBe(true);
+    expect(log).toEqual(['undo b', 'undo a']);
+  });
 });

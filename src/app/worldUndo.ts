@@ -11,6 +11,8 @@ export interface UndoStep {
 
 export interface UndoStack {
   push(step: UndoStep): void;
+  /** A change on its way (it pushes its step when done): undo and redo wait for it first. */
+  after(pending: Promise<unknown>): void;
   /** Undoes the latest step; false when there is none. Calls run one after another, never at once. */
   undo(): Promise<boolean>;
   redo(): Promise<boolean>;
@@ -42,6 +44,9 @@ export function createUndoStack(limit = 100): UndoStack {
       done.push(step);
       if (done.length > limit) done = done.slice(done.length - limit);
       undone = [];
+    },
+    after(pending) {
+      queue = queue.then(() => pending).catch(() => undefined);
     },
     undo: () => run(() => done, () => undone, 'undo'),
     redo: () => run(() => undone, () => done, 'redo'),

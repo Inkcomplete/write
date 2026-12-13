@@ -262,6 +262,39 @@ describe('the Board', () => {
     expect((await world()).cards.get(id)).toMatchObject({ boardId: places, x: 900, y: 900 });
   });
 
+  it('Alt+ArrowRight then Ctrl+Z at once puts that card back and touches nothing else', async () => {
+    const a = await card('Harbour', 100, 100);
+    const b = await card('Road', 100, 600);
+    await openBoard();
+    const road = await cardButton(/^Road\./);
+    road.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await waitFor(async () => expect(await placeOf(b)).toEqual({ x: 120, y: 600 }));
+    await screen.findByText('“Road” moved.');
+    const harbour = await cardButton(/^Harbour\./);
+    harbour.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{ArrowRight}{/Alt}{Control>}z{/Control}');
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    await waitFor(async () => expect(await placeOf(a)).toEqual({ x: 100, y: 100 }));
+    expect(await placeOf(b)).toEqual({ x: 120, y: 600 });
+  });
+
+  it('Delete then Ctrl+Z at once restores that card', async () => {
+    const a = await card('Harbour', 100, 100);
+    const b = await card('Road', 100, 600);
+    await openBoard();
+    const road = await cardButton(/^Road\./);
+    road.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await waitFor(async () => expect(await placeOf(b)).toEqual({ x: 120, y: 600 }));
+    await screen.findByText('“Road” moved.');
+    (await cardButton(/^Harbour\./)).focus();
+    await userEvent.keyboard('{Delete}{Control>}z{/Control}');
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    await waitFor(async () => expect((await world()).cards.get(a)!.bin).toBe('no'));
+    expect(await placeOf(b)).toEqual({ x: 120, y: 600 });
+  });
+
   it('deleting an area leaves its cards where they are', async () => {
     await store.setArea(pid, magic, 'area00000001', { name: 'Places', rect: { x: 400, y: 0, w: 400, h: 300 } });
     const inside = await card('Harbour', 450, 40);
