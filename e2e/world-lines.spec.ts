@@ -102,6 +102,8 @@ test('a line drawn from the handle, labelled; what a card touches; a tag across 
   // Salt to the trash: its line goes. Restored from the Trash screen, it is back.
   await page.getByRole('navigation', { name: 'Boards' }).getByRole('button', { name: 'Magic', exact: true }).click();
   await showBoard(page, 'Magic');
+  // With the column of boards and the panel beside it, Salt may be out of sight: Fit shows every card.
+  await page.getByRole('button', { name: 'Fit', exact: true }).click();
   await card(page, 'Salt').click();
   await panel.getByRole('button', { name: 'Move to trash' }).click();
   await expect(page.locator(`[data-line="${DEV}>${SALT}"]`)).toHaveCount(0);

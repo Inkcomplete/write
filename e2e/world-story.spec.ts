@@ -45,6 +45,8 @@ async function switchOn(page: Page, name: string) {
 
 test('the owner’s story: import the bible, merge, settle the rules, link across boards, ask Claude, and a note names Rule 3', async ({ page, claude }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
+  // The story lists its eleven boards in the select (more than eight): the column of miniatures is hidden on this device.
+  await page.addInitScript(() => localStorage.setItem('inkcomplete.world.miniatures', 'hidden'));
   await claude.install(page.context());
   await newBook(page, 'The Salt Road');
 
