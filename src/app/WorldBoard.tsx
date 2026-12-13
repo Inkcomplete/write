@@ -7,14 +7,16 @@
 // stack. To the keyboard and a screen reader the board is a list of cards in reading order.
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import WorldBoardCard from './WorldBoardCard';
+import WorldLines, { LINE_TOLERANCE, touchedBy, type LinesHandle } from './WorldLines';
 import { RenameField } from './BinderRow';
 import { useDismissOutside } from './useMenu';
 import { useWorld } from './useWorld';
 import { AreaMenu } from './WorldOutline';
-import { UNTITLED_AREA, WorldUiContext, addArea, addCard, cardsCount, deleteArea, trashCards, withUndo } from './worldUi';
+import { UNTITLED_AREA, WorldUiContext, addArea, addCard, cardsCount, deleteArea, linkCards, trashCards, withUndo } from './worldUi';
 import { STATE_LABELS, cardName, cardsSaid } from './worldWords';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
-import { CARD_W, areaOf, cardMiddle, freeSpot } from '../world/layout';
+import { CARD_MAX_H, CARD_W, areaOf, cardMiddle, freeSpot } from '../world/layout';
+import { edgePoint } from '../world/geometry';
 import { cardsOn, type WorldArea, type WorldCard } from '../world/model';
 import type { Rect } from '../world/types';
 
@@ -75,6 +77,8 @@ function keptView(v: View | undefined): View {
 }
 
 const transformOf = (v: View) => `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
+/** Below 100%, line widths, arrowheads and labels grow by this much, so they stay readable when zoomed out. */
+const unzoom = (v: View) => String(Math.max(1, 1 / v.zoom));
 const percent = (zoom: number) => `${Math.round(zoom * 100)}%`;
 /** A pointer that moves less than this many pixels has clicked, not dragged. */
 const SLOP = 4;
@@ -91,12 +95,15 @@ const STEP: Record<Dir, Point> = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 },
 
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 type Move = { id: string; from: Point; to: Point };
+/** Puts the lines and tags of moving cards where the cards are (WorldLines.track). */
+type Follow = (at: ReadonlyMap<string, Point>) => void;
 type Gesture =
-  | { kind: 'card'; id: string; ids: string[]; start: Point; origin: Map<string, Point>; els: HTMLElement[]; d: Point; moved: boolean; shift: boolean }
-  | { kind: 'pan'; start: Point; origin: View; moved: boolean; shift: boolean }
+  | { kind: 'card'; id: string; ids: string[]; start: Point; origin: Map<string, Point>; els: HTMLElement[]; d: Point; moved: boolean; shift: boolean; follow: Follow }
+  | { kind: 'pan'; start: Point; origin: View; moved: boolean; shift: boolean; line: string | null }
+  | { kind: 'link'; from: string; now: Point; target: string | null; targetEl: HTMLElement | null }
   | { kind: 'box'; start: Point; now: Point; moved: boolean }
   | { kind: 'draw'; start: Point; now: Point }
-  | { kind: 'area'; area: WorldArea; start: Point; el: HTMLElement | null; cards: Map<string, Point>; els: HTMLElement[]; d: Point; moved: boolean }
+  | { kind: 'area'; area: WorldArea; start: Point; el: HTMLElement | null; cards: Map<string, Point>; els: HTMLElement[]; d: Point; moved: boolean; follow: Follow }
   | { kind: 'size'; area: WorldArea; corner: Corner; start: Point; el: HTMLElement | null; rect: Rect }
   | { kind: 'pinch'; ids: [number, number]; startDist: number; startMid: Point; origin: View };
 
@@ -113,6 +120,8 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
+/** Each place moved by `d`. */
+const shifted = (places: ReadonlyMap<string, Point>, d: Point): Map<string, Point> => new Map([...places].map(([id, o]) => [id, { x: o.x + d.x, y: o.y + d.y }] as const));
 const near = (a: Point, b: Point, d: number) => Math.hypot(a.x - b.x, a.y - b.y) < d;
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const normal = (a: Point, b: Point): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
@@ -123,6 +132,10 @@ export default function WorldBoard({
   selected,
   onSelect,
   onOpen,
+  onGo = () => {},
+  goTo = null,
+  onArrived = () => {},
+  openCardId = null,
 }: {
   projectId: string;
   boardId: string;
@@ -130,6 +143,14 @@ export default function WorldBoard({
   onSelect(ids: string[]): void;
   /** Opens a card in the side panel; `fresh` for a card just made (its title is selected). */
   onOpen(cardId: string, fresh?: boolean): void;
+  /** Goes to a card on another board (a line's tag). */
+  onGo?(cardId: string): void;
+  /** A card to bring to the middle and focus (arrived at from a tag); `n` tells one request from the next. */
+  goTo?: { id: string; n: number } | null;
+  /** Called once `goTo` is done. */
+  onArrived?(): void;
+  /** The card open in the side panel: kept in sight beside it. */
+  openCardId?: string | null;
 }) {
   const ui = useContext(WorldUiContext);
   const world = useWorld((s) => s.world);
@@ -154,7 +175,7 @@ export default function WorldBoard({
   const gesture = useRef<Gesture | null>(null);
   const pointers = useRef(new Map<number, Point>());
   const frame = useRef<number | null>(null);
-  const lastTap = useRef<{ at: number; p: Point } | null>(null);
+  const lastTap = useRef<{ at: number; p: Point; line?: string } | null>(null);
   const run = useRef<{ id: string; from: Point; to: Point; timer: number } | null>(null);
   const keep = useRef<{ last: number; timer: number | null }>({ last: 0, timer: null });
   const settleTimer = useRef<number | null>(null);
@@ -162,6 +183,13 @@ export default function WorldBoard({
   const posOf = (c: WorldCard): Point => cardsAt.get(c.id) ?? { x: c.x, y: c.y };
   const rectOf = (a: WorldArea): Rect => areasAt.get(a.id) ?? a;
   const placed = cards.map((c) => ({ ...c, ...posOf(c) }));
+  // Each card's height as drawn, from one ResizeObserver for the board (CARD_MAX_H / 2 until measured).
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
+  const rects = useMemo(
+    () => new Map(cards.map((c) => [c.id, { ...posOf(c), w: CARD_W[c.width], h: heights.get(c.id) ?? CARD_MAX_H / 2 }] as const)),
+    [cards, cardsAt, heights],
+  );
+  const lines = useRef<LinesHandle>(null);
   // The handlers read what is on the screen now.
   const now = useRef({ placed, board, selected, world });
   now.current = { placed, board, selected, world };
@@ -203,7 +231,10 @@ export default function WorldBoard({
     setAnimate(false);
   };
   const paintView = () => {
-    if (surface.current) surface.current.style.transform = transformOf(viewRef.current);
+    if (surface.current) {
+      surface.current.style.transform = transformOf(viewRef.current);
+      surface.current.style.setProperty('--world-k', unzoom(viewRef.current));
+    }
     if (readout.current) readout.current.textContent = percent(viewRef.current.zoom);
   };
   /** After a burst of wheel events, the view is said in React's state too (the readout, what is remembered). */
@@ -341,6 +372,18 @@ export default function WorldBoard({
   };
   const areaByKeyboard = () => void newArea({ ...freeSpot(now.current.world, boardId), ...NEW_AREA });
 
+  // ---- Lines ----------------------------------------------------------------------------------
+  /** The card (other than `not`) whose rectangle holds a board point: the one drawn on top. */
+  const cardAt = (p: Point, not: string): string | null => {
+    let found: string | null = null;
+    for (const [id, r] of rects) if (id !== not && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) found = id;
+    return found;
+  };
+  const endLink = (g: Extract<Gesture, { kind: 'link' }>) => {
+    lines.current?.draft(null);
+    g.targetEl?.classList.remove('link-target');
+  };
+
   // ---- Pointer --------------------------------------------------------------------------------
   const paintGesture = (g: Gesture) => {
     if (g.kind === 'card') {
@@ -348,11 +391,23 @@ export default function WorldBoard({
         const o = g.origin.get(el.dataset.worldCardItem!)!;
         el.style.transform = `translate(${o.x + g.d.x}px, ${o.y + g.d.y}px)`;
       }
+      g.follow(shifted(g.origin, g.d));
     } else if (g.kind === 'area') {
       if (g.el) g.el.style.transform = `translate(${g.area.x + g.d.x}px, ${g.area.y + g.d.y}px)`;
       for (const el of g.els) {
         const o = g.cards.get(el.dataset.worldCardItem!)!;
         el.style.transform = `translate(${o.x + g.d.x}px, ${o.y + g.d.y}px)`;
+      }
+      g.follow(shifted(g.cards, g.d));
+    } else if (g.kind === 'link') {
+      const from = rects.get(g.from);
+      lines.current?.draft(from ? edgePoint(from, g.now) : null, g.now);
+      const target = cardAt(g.now, g.from);
+      if (target !== g.target) {
+        g.targetEl?.classList.remove('link-target');
+        g.target = target;
+        g.targetEl = target ? cardEl(target) : null;
+        g.targetEl?.classList.add('link-target');
       }
     } else if (g.kind === 'size') {
       if (g.el) Object.assign(g.el.style, { transform: `translate(${g.rect.x}px, ${g.rect.y}px)`, width: `${g.rect.w}px`, height: `${g.rect.h}px` });
@@ -376,7 +431,12 @@ export default function WorldBoard({
   };
   /** Puts dragged elements back as React drew them (a gesture given up). */
   const undoPaint = (g: Gesture) => {
-    if (g.kind === 'card') for (const el of g.els) el.style.transform = `translate(${g.origin.get(el.dataset.worldCardItem!)!.x}px, ${g.origin.get(el.dataset.worldCardItem!)!.y}px)`;
+    if (g.kind === 'card') {
+      for (const el of g.els) el.style.transform = `translate(${g.origin.get(el.dataset.worldCardItem!)!.x}px, ${g.origin.get(el.dataset.worldCardItem!)!.y}px)`;
+      g.follow(g.origin);
+    }
+    if (g.kind === 'area') g.follow(g.cards);
+    if (g.kind === 'link') endLink(g);
     if (g.kind === 'area' || g.kind === 'size') {
       if (g.el) Object.assign(g.el.style, { transform: `translate(${g.area.x}px, ${g.area.y}px)`, width: `${g.area.w}px`, height: `${g.area.h}px` });
       if (g.kind === 'area') for (const el of g.els) el.style.transform = `translate(${g.cards.get(el.dataset.worldCardItem!)!.x}px, ${g.cards.get(el.dataset.worldCardItem!)!.y}px)`;
@@ -387,8 +447,11 @@ export default function WorldBoard({
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const t = e.target as HTMLElement;
-    // The area's menu and its name field are its own.
-    if (t.closest('button, input, .world-menu')) return;
+    // The area's menu and its name field are its own (and a press there is not the first of a double-click).
+    if (t.closest('button, input, .world-menu')) {
+      lastTap.current = null;
+      return;
+    }
     const vp = viewport.current!;
     const p = local(e);
     pointers.current.set(e.pointerId, p);
@@ -412,6 +475,12 @@ export default function WorldBoard({
       gesture.current = { kind: 'draw', start: b, now: b };
       return;
     }
+    const handle = t.closest<HTMLElement>('[data-world-handle]');
+    if (handle) {
+      // Drawing a line from the card's handle.
+      gesture.current = { kind: 'link', from: handle.dataset.worldHandle!, now: toBoard(p), target: null, targetEl: null };
+      return;
+    }
     const item = t.closest<HTMLElement>('[data-world-card-item]');
     if (item) {
       const id = item.dataset.worldCardItem!;
@@ -420,7 +489,8 @@ export default function WorldBoard({
       const origin = new Map(now.current.placed.filter((c) => ids.includes(c.id)).map((c) => [c.id, { x: c.x, y: c.y }] as const));
       const els = ids.map(cardEl).filter((x): x is HTMLElement => !!x);
       for (const el of els) el.classList.add('dragging');
-      gesture.current = { kind: 'card', id, ids, start: p, origin, els, d: { x: 0, y: 0 }, moved: false, shift: e.shiftKey };
+      const follow = lines.current?.track(ids) ?? (() => {});
+      gesture.current = { kind: 'card', id, ids, start: p, origin, els, d: { x: 0, y: 0 }, moved: false, shift: e.shiftKey, follow };
       return;
     }
     const areaEl = t.closest<HTMLElement>('[data-area]');
@@ -442,11 +512,14 @@ export default function WorldBoard({
         els: inside.map((c) => cardEl(c.id)).filter((x): x is HTMLElement => !!x),
         d: { x: 0, y: 0 },
         moved: false,
+        follow: lines.current?.track([...inside.map((c) => c.id)]) ?? (() => {}),
       };
       return;
     }
-    // Empty board (or an area's inside): Shift draws the selection box, else it pans (D10).
-    gesture.current = e.shiftKey ? { kind: 'box', start: p, now: p, moved: false } : { kind: 'pan', start: p, origin: viewRef.current, moved: false, shift: false };
+    // Empty board (or an area's inside): Shift draws the selection box, else it pans (D10); on a line (or its label), a click takes the line.
+    const chip = t.closest<HTMLElement>('[data-line-label]')?.dataset.lineLabel ?? null;
+    const line = chip ?? lines.current?.pick(toBoard(p), LINE_TOLERANCE / viewRef.current.zoom) ?? null;
+    gesture.current = e.shiftKey ? { kind: 'box', start: p, now: p, moved: false } : { kind: 'pan', start: p, origin: viewRef.current, moved: false, shift: false, line };
   };
 
   /** Follows the pointer: the gesture's numbers change here; the screen changes in the next frame. */
@@ -483,6 +556,7 @@ export default function WorldBoard({
         g.moved = g.moved || !near(p, g.start, SLOP);
         break;
       case 'draw':
+      case 'link':
         g.now = toBoard(p);
         break;
       case 'size': {
@@ -563,10 +637,23 @@ export default function WorldBoard({
       }
       case 'pan': {
         if (g.moved) return setView(viewRef.current);
-        // A click on empty board: the selection goes; two quick clicks make a card there.
         const t = Date.now();
         const tap = lastTap.current;
-        if (tap && t - tap.at < 450 && near(tap.p, g.start, 10)) {
+        if (g.line) {
+          // A click on a line selects it; two quick clicks open its label.
+          if (tap && tap.line === g.line && t - tap.at < 450 && near(tap.p, g.start, 10)) {
+            lastTap.current = null;
+            lines.current?.edit(g.line);
+          } else {
+            lastTap.current = { at: t, p: g.start, line: g.line };
+            if (now.current.selected.length) onSelect([]);
+            lines.current?.select(g.line);
+          }
+          return;
+        }
+        lines.current?.select(null);
+        // A click on empty board: the selection goes; two quick clicks make a card there.
+        if (tap && !tap.line && t - tap.at < 450 && near(tap.p, g.start, 10)) {
           lastTap.current = null;
           const at = toBoard(g.start);
           void newCardAt({ x: at.x - CARD_W.m / 2, y: at.y - 30 });
@@ -582,6 +669,16 @@ export default function WorldBoard({
         const v = viewRef.current;
         const r = normal(toBoard(g.start, v), toBoard(g.now, v));
         onSelect(now.current.placed.filter((c) => overlaps(boxOf(c), r)).map((c) => c.id));
+        return;
+      }
+      case 'link': {
+        endLink(g);
+        const to = cardAt(g.now, g.from);
+        if (!to) return;
+        const from = g.from;
+        void linkCards(ui, now.current.world, from, to).then((ok) => {
+          if (ok) lines.current?.edit(`${from}>${to}`);
+        });
         return;
       }
       case 'draw': {
@@ -690,6 +787,15 @@ export default function WorldBoard({
       return;
     }
     if (t !== viewport.current || e.altKey) return;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && lines.current?.selectedLine()) {
+      e.preventDefault();
+      lines.current.removeSelected();
+      return;
+    }
+    if (e.key === 'Escape' && lines.current?.selectedLine()) {
+      lines.current.select(null);
+      return;
+    }
     if (dir) {
       e.preventDefault();
       const v = viewRef.current;
@@ -720,6 +826,51 @@ export default function WorldBoard({
     if (c) reveal(boxOf(c));
   };
 
+  // One ResizeObserver for the board: each card's height, for its lines.
+  useEffect(() => {
+    const root = surface.current;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      setHeights((was) => {
+        let next: Map<string, number> | null = null;
+        for (const e of entries) {
+          const el = e.target as HTMLElement;
+          const id = el.dataset.worldCardItem;
+          const h = el.offsetHeight;
+          if (!id || !h || Math.abs((was.get(id) ?? 0) - h) < 0.5) continue;
+          next ??= new Map(was);
+          next.set(id, h);
+        }
+        return next ?? was;
+      });
+    });
+    for (const el of root.querySelectorAll('[data-world-card-item]')) ro.observe(el);
+    return () => ro.disconnect();
+  }, [cards]);
+
+  // Arrived from a tag: the card in the middle of what is in sight, and focused.
+  useEffect(() => {
+    if (!goTo) return;
+    const c = now.current.placed.find((x) => x.id === goTo.id);
+    if (!c) return;
+    const { w, h } = size();
+    const r = { ...boxOf(c), h: rects.get(c.id)?.h ?? heightOf(c.id) };
+    const v = viewRef.current;
+    setView({ ...v, x: w / 2 - (r.x + r.w / 2) * v.zoom, y: h / 2 - (r.y + r.h / 2) * v.zoom });
+    focusCard(goTo.id);
+    onArrived();
+  }, [goTo?.n]);
+
+  // A card opened in the side panel stays in sight beside it (the panel narrows the board).
+  useEffect(() => {
+    if (!openCardId) return;
+    const f = requestAnimationFrame(() => {
+      const c = now.current.placed.find((x) => x.id === openCardId);
+      if (c && !pointers.current.size) reveal(boxOf(c));
+    });
+    return () => cancelAnimationFrame(f);
+  }, [openCardId]);
+
   // ---- Drawing --------------------------------------------------------------------------------
   const name = board?.name ?? '';
   const links = useMemo(() => {
@@ -743,6 +894,8 @@ export default function WorldBoard({
   // Larger areas first, so a smaller one inside a larger is drawn above it (and wins its cards, D6).
   const areas = [...(board?.areas ?? [])].map((a) => ({ ...a, ...rectOf(a) })).sort((a, b) => b.w * b.h - a.w * a.h || (a.id < b.id ? -1 : 1));
   const many = selected.filter((id) => placed.some((c) => c.id === id)).length;
+  // With exactly one card selected, what its lines do not reach is dimmed (WorldLines dims lines and tags).
+  const touched = selected.length === 1 && rects.has(selected[0]!) ? touchedBy(world, selected[0]!) : null;
 
   return (
     <div className="world-board">
@@ -802,12 +955,16 @@ export default function WorldBoard({
         onKeyDown={onKeyDown}
         onFocus={onFocus}
       >
-        <div ref={surface} className="world-surface" style={{ transform: transformOf(view), transition: animate && !reduced ? 'transform 160ms ease-out' : 'none' }}>
+        <div
+          ref={surface}
+          className="world-surface"
+          style={{ transform: transformOf(view), transition: animate && !reduced ? 'transform 160ms ease-out' : 'none', ['--world-k' as string]: unzoom(view) }}
+        >
           {areas.map((a) => {
             const menuId = `area:${a.id}`;
             const label = a.name || UNTITLED_AREA;
             return (
-              <div key={a.id} className="world-area" data-area={a.id} style={{ transform: `translate(${a.x}px, ${a.y}px)`, width: a.w, height: a.h }}>
+              <div key={a.id} className={touched ? 'world-area dim' : 'world-area'} data-area={a.id} style={{ transform: `translate(${a.x}px, ${a.y}px)`, width: a.w, height: a.h }}>
                 <div className="world-area-bar" data-area-bar={a.id}>
                   {renamingArea === a.id ? (
                     <RenameField
@@ -848,7 +1005,7 @@ export default function WorldBoard({
               </div>
             );
           })}
-          {/* Task 7 draws the lines here, between the areas and the cards. */}
+          <WorldLines ref={lines} world={world} boardId={boardId} rects={rects} selected={selected} onGo={onGo} />
           <ul className="world-cards" aria-label={`Cards on the board ${name}`}>
             {placed.map((c) => (
               <WorldBoardCard
@@ -861,6 +1018,7 @@ export default function WorldBoard({
                 x={c.x}
                 y={c.y}
                 selected={selected.includes(c.id)}
+                dim={!!touched && !touched.has(c.id)}
                 name={spoken(c)}
               />
             ))}

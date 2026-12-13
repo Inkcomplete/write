@@ -38,14 +38,16 @@ export interface WorldBoardCardProps {
   x: number;
   y: number;
   selected: boolean;
+  /** Not touched by the one selected card's lines: shown faint. */
+  dim?: boolean;
   /** What a screen reader says: `Devourers. Settled. In the area Magic. 3 connections.` */
   name: string;
 }
 
-function WorldBoardCard({ id, title, body, state, width, x, y, selected, name }: WorldBoardCardProps) {
+function WorldBoardCard({ id, title, body, state, width, x, y, selected, dim = false, name }: WorldBoardCardProps) {
   const text = useMemo(() => cardExcerpt(body), [body]);
   return (
-    <li className="world-card-item" data-world-card-item={id} style={{ transform: `translate(${x}px, ${y}px)`, width: CARD_W[width] }}>
+    <li className={dim ? 'world-card-item dim' : 'world-card-item'} data-world-card-item={id} style={{ transform: `translate(${x}px, ${y}px)`, width: CARD_W[width] }}>
       <div role="button" tabIndex={0} aria-label={name} aria-pressed={selected} data-world-card={id} className={selected ? 'world-card selected' : 'world-card'} style={{ maxHeight: CARD_MAX_H }}>
         <div className="world-card-head">
           <span className="world-card-title">{cardName({ title })}</span>
@@ -57,6 +59,8 @@ function WorldBoardCard({ id, title, body, state, width, x, y, selected, name }:
         </div>
         {text && <p className="world-card-text">{text}</p>}
       </div>
+      {/* Drag from here to another card to draw a line (pointer only: the keyboard has Link to… in the panel). */}
+      <span className="world-card-handle" data-world-handle={id} aria-hidden="true" />
     </li>
   );
 }

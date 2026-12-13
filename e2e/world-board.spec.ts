@@ -28,6 +28,12 @@ async function drag(page: Page, from: { x: number; y: number }, dx: number, dy: 
 
 const card = (page: Page, title: string) => page.getByRole('button', { name: new RegExp(`^${title}\\.`) });
 const readout = (page: Page) => page.locator('.world-zoom-readout');
+/** The board's eased move is over: the surface is drawn where its style puts it. */
+const settled = (page: Page) =>
+  page.locator('.world-surface').evaluate((el: HTMLElement) => {
+    const [want, shown] = [new DOMMatrix(el.style.transform), new DOMMatrix(getComputedStyle(el).transform)];
+    return [want.a - shown.a, want.e - shown.e, want.f - shown.f].every((d) => Math.abs(d) < 0.01);
+  });
 
 async function seedFive(page: Page) {
   await seedWorld(
@@ -118,7 +124,7 @@ test('pan, Ctrl+wheel zoom, Fit, a double-click card and a drawn area; the view 
       }, { message: `${title} is inside the viewport` })
       .toBe(true);
   }
-  const zoom = await readout(page).textContent();
+  let zoom = await readout(page).textContent();
 
   // A double-click on empty board makes a card there, its title selected in the panel.
   const far = (await card(page, 'Far').boundingBox())!;
@@ -130,6 +136,11 @@ test('pan, Ctrl+wheel zoom, Fit, a double-click card and a drawn area; the view 
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await expect(card(page, 'Harbour')).toBeFocused();
+
+  // Opening Harbour brought it into sight beside the panel; Fit shows everything again (once it has settled).
+  await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  await expect.poll(() => settled(page)).toBe(true);
+  zoom = await readout(page).textContent();
 
   // Area, then a drag round Iron and Tide draws an area; the Outline lists them under it.
   await page.getByRole('button', { name: 'Area', exact: true }).click();

@@ -115,7 +115,7 @@ export async function showBoard(page: Page, name: string) {
   return viewport;
 }
 
-type SeedCard = { id: string; title: string; board: string; x: number; y: number; body?: string; state?: 'idea' | 'settled' | 'question'; to?: string[] };
+type SeedCard = { id: string; title: string; board: string; x: number; y: number; body?: string; state?: 'idea' | 'settled' | 'question'; to?: (string | { id: string; label: string })[] };
 
 /** World files (path → text) for seedWorld: boards by id and name, cards with a place and lines to other cards. */
 export function worldFiles(boards: { id: string; name: string }[], cards: SeedCard[]): Record<string, string> {
@@ -136,7 +136,7 @@ export function worldFiles(boards: { id: string; name: string }[], cards: SeedCa
       state: reg(c.state ?? 'idea'),
       bin: reg('no'),
       sideworld: reg(null),
-      lines: Object.fromEntries((c.to ?? []).map((to) => [to, { label: '', gone: false, at }])),
+      lines: Object.fromEntries((c.to ?? []).map((to) => (typeof to === 'string' ? [to, { label: '', gone: false, at }] : [to.id, { label: to.label, gone: false, at }]))),
     });
   }
   return files;

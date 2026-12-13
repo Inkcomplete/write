@@ -58,6 +58,8 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const cameFrom = useRef<string | null>(null);
   const stack = useWorldUndo();
   const [selected, setSelected] = useState<string[]>([]);
+  // A card arrived at from a line's tag: the Board brings it to the middle and focuses it.
+  const [goTo, setGoTo] = useState<{ id: string; n: number } | null>(null);
 
   useEffect(() => {
     if (loadedFor !== projectId) void useWorld.getState().load(projectId);
@@ -112,6 +114,16 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     // showCard reads the world afresh each time; the panel, the mode and the open board are read when called.
     [panel, openId, mode, stack],
   );
+
+  /** Goes to a card (a tag of a line to another board): its board, the card selected and open, in the middle. */
+  const goToCard = (id: string) => {
+    const w = useWorld.getState().world;
+    const card = w.cards.get(id);
+    if (!card || !isLive(w, card)) return;
+    showCard(id);
+    setSelected([id]);
+    setGoTo((g) => ({ id, n: (g?.n ?? 0) + 1 }));
+  };
 
   const openBoard = (id: string) => {
     if (id !== openId) setSelected([]);
@@ -284,6 +296,10 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
                   selected={selected}
                   onSelect={setSelected}
                   onOpen={(id, fresh) => showCard(id, fresh)}
+                  onGo={goToCard}
+                  goTo={goTo}
+                  onArrived={() => setGoTo(null)}
+                  openCardId={panel?.cardId ?? null}
                 />
               ) : (
                 <WorldOutline world={world} openBoardId={openId} openCardId={panel?.cardId ?? null} onOpenCard={(id, fresh) => showCard(id, fresh)} />
