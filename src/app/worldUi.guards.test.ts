@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshStore } from './testing';
 import { useWorld } from './useWorld';
 import { flushPendingSave, scheduleSave } from './autosave';
-import { addCard, mergeBoard, moveCardsToBoard, type WorldUi } from './worldUi';
+import { addCard, mergeBoard, moveCardsToBoard, setCardsState, type WorldUi } from './worldUi';
 import { createUndoStack } from './worldUndo';
 import { buildWorld } from '../world/model';
 import type { ProjectStore } from '../store/projectStore';
@@ -125,5 +125,24 @@ describe('Merge, undone', () => {
     expect(await ui.undo.undo()).toBe('partly');
     expect((await world()).boards.map((b) => b.id)).toContain(magic);
     expect((await world()).cards.get(a)).toMatchObject({ boardId: places, x: 4321, y: 999 });
+  });
+});
+
+describe('Mark as', () => {
+  it('says the cards actually marked, and nothing when none was', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    const b = await store.createCard(pid, { boardId: magic, title: 'Quay', x: 400, y: 100 });
+    await useWorld.getState().load(pid);
+    const gone = 'c99999999999';
+    // One of three cannot be marked: the other two are said by number.
+    expect(await setCardsState(current(), [a, b, gone], 'settled', ui)).toBe(true);
+    expect(ui.say).toHaveBeenLastCalledWith('Marked 2 cards as Settled.');
+    // One of two: that one, by name.
+    expect(await setCardsState(current(), [a, gone], 'question', ui)).toBe(true);
+    expect(ui.say).toHaveBeenLastCalledWith('Marked “Harbour” as Open question.');
+    vi.mocked(ui.say).mockClear();
+    expect(await setCardsState(current(), [gone], 'idea', ui)).toBe(false);
+    expect(await setCardsState(current(), [], 'idea', ui)).toBe(false);
+    expect(ui.say).not.toHaveBeenCalled();
   });
 });

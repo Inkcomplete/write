@@ -184,19 +184,19 @@ export async function moveCardsToArea(world: World, ids: string[], boardId: stri
  * it again, each only on a card whose state is still what the step left (never over a newer change).
  * `onBoard`: only cards still live on that board.
  */
-function stateStep(ui: WorldUi, before: { id: string; state: CardState }[], state: CardState, onBoard?: string): Promise<number | null> {
+function stateStep(ui: WorldUi, before: { id: string; state: CardState }[], state: CardState, onBoard?: string): Promise<string[] | null> {
   const on = onBoard === undefined ? {} : { onBoard };
   const n = before.length;
   // The cards it marked: its undo and redo are about those alone, not one it left as it was.
   let marked = before;
-  // Resolves how many cards it marked (null: none, when there were any to mark).
+  // Resolves the cards it marked (null: none of them, or there were none to mark).
   return withUndo(
     ui,
     async (s, p) => {
       const r = await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state, ...on })));
       const left = new Set(r.skippedIds);
       marked = before.filter((b) => !left.has(b.id));
-      return doneIfAny(r, n) && marked.length;
+      return n > 0 && doneIfAny(r, n) ? marked.map((b) => b.id) : null;
     },
     async (s, p) => checked(await s.placeCardsChecked(p, marked.map((b) => ({ id: b.id, state: b.state, ...on, was: { state } }))), marked.length),
     async (s, p) => checked(await s.placeCardsChecked(p, marked.map((b) => ({ id: b.id, state, ...on, was: { state: b.state } }))), marked.length),
@@ -209,9 +209,10 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
     const c = world.cards.get(id);
     return c ? [{ id, state: c.state }] : [];
   });
-  const done = await stateStep(ui, before, state);
-  if (done !== null) ui.say(`Marked ${cardsSaid(world, ids)} as ${STATE_LABELS[state]}.`);
-  return done !== null;
+  const marked = await stateStep(ui, before, state);
+  if (!marked?.length) return false;
+  ui.say(`Marked ${cardsSaid(world, marked)} as ${STATE_LABELS[state]}.`);
+  return true;
 }
 
 // ---- Whole boards (Task 8): each is one undo step --------------------------------------------
@@ -249,6 +250,7 @@ export async function mergeBoard(ui: WorldUi, world: World, fromId: string, into
 /** Marks every live card of a board with one state, saying how many, with an Undo that puts each card's own state back. */
 export async function markAllCards(ui: WorldUi, world: World, boardId: string, state: CardState): Promise<boolean> {
   const cards = cardsOn(world, boardId);
+  if (cards.length === 0) return false; // nothing to mark, and nothing to say
   const done = await stateStep(
     ui,
     cards.map((c) => ({ id: c.id, state: c.state })),
@@ -259,7 +261,7 @@ export async function markAllCards(ui: WorldUi, world: World, boardId: string, s
     ui.say(BOARD_CHANGED);
     return false;
   }
-  ui.say(`Marked ${cardsCount(done)} as ${STATE_LABELS[state]}.`, undoLatest(ui));
+  ui.say(`Marked ${cardsCount(done.length)} as ${STATE_LABELS[state]}.`, undoLatest(ui));
   return true;
 }
 
