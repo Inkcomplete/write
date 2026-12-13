@@ -3,8 +3,10 @@
 //
 // The board level is the highest heading level (smallest number) that occurs more than once; the
 // card level is the next level present below it; deeper headings stay in a card's text as a bold
-// paragraph. A heading above the board level (it occurs once: a document title) makes nothing, but
-// may name the first card or the one board.
+// paragraph. A heading above the board level (it occurs once) may name the first card or the one
+// board; that one, and a document title at the very top, make nothing. Any other heading above the
+// board level is kept as a bold paragraph at the start of the next card (with no next card, at the
+// end of the last), so no heading of the document is lost.
 import { plainTitle } from '../io/splitManuscript';
 import type { RichBlock } from '../io/importRich';
 
@@ -68,12 +70,33 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
   const early: Card[] = [];
   let board: { name: string; cards: Card[] } | null = null;
   let card: Card | null = null;
-  const startCard = (t: string) => {
-    card = { title: t, paras: [] };
-    (board ? board.cards : early).push(card);
-    return card;
+  // Headings above the board level waiting for the card they go at the start of.
+  let pending: string[] = [];
+  const startCard = (t: string): Card => {
+    const made: Card = { title: t, paras: pending };
+    pending = [];
+    card = made;
+    (board ? board.cards : early).push(made);
+    return made;
   };
-  const text = (para: string) => (card ?? startCard(board ? board.name : firstTitle)).paras.push(para);
+  const text = (para: string) => {
+    const into = card ?? startCard(board ? board.name : firstTitle);
+    into.paras.push(...pending, para);
+    pending = [];
+  };
+  // The heading above the board level that names something: the one board (one level of headings),
+  // or the first card, when text comes before the first card or board heading.
+  const firstAt = blocks.findIndex((b) => b.kind === 'h' && b.level >= boardLevel && (cardLevel === undefined || b.level <= cardLevel));
+  const named =
+    above && (cardLevel === undefined || blocks.slice(0, firstAt < 0 ? blocks.length : firstAt).some((b) => b.kind === 'p' || b.level > cardLevel))
+      ? above
+      : undefined;
+  /** A heading above the board level: nothing if it names something or is the document's title at the very top. */
+  const aboveBoards = (b: Heading) => {
+    if (b === named || b === blocks[0]) return;
+    const bold = boldParagraph(b.text);
+    if (bold) pending.push(bold);
+  };
 
   if (cardLevel === undefined) {
     // One level of headings: one board, a card per heading.
@@ -82,6 +105,7 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
     for (const b of blocks) {
       if (b.kind === 'p') text(b.text);
       else if (b.level === boardLevel) startCard(title(b.text));
+      else if (b.level < boardLevel) aboveBoards(b);
       else if (b.level > boardLevel) {
         const bold = boldParagraph(b.text);
         if (bold) text(bold);
@@ -91,7 +115,7 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
   } else {
     for (const b of blocks) {
       if (b.kind === 'p') text(b.text);
-      else if (b.level < boardLevel) continue;
+      else if (b.level < boardLevel) aboveBoards(b);
       else if (b.level === boardLevel) {
         board = { name: title(b.text), cards: [] };
         boards.push(board);
@@ -103,6 +127,12 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
       }
     }
     boards[0]!.cards.unshift(...early);
+  }
+  // Headings above the board level with no card after them: at the end of the last card.
+  if (pending.length) {
+    const last = boards.at(-1)!;
+    const end = last.cards.at(-1) ?? (last.cards.push({ title: last.name, paras: [] }), last.cards.at(-1)!);
+    end.paras.push(...pending);
   }
   return {
     boards: boards.map((b) => ({ name: b.name, cards: b.cards.map((c) => ({ title: c.title, body: c.paras.join('\n\n') })) })),

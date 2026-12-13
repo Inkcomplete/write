@@ -144,4 +144,33 @@ describe('planWorldImport', () => {
     expect(planWorldImport([p('x')], 'The bible.v2.docx').boards[0]!.name).toBe('The bible.v2');
     expect(planWorldImport([p('x')], 'README').boards[0]!.name).toBe('README');
   });
+
+  it('a heading above the board level that names nothing is kept: a bold paragraph at the start of the next card', () => {
+    // H1 and H2 once, H3 twice: one board by the H1 (its name), a card per H3; Magic is kept in Devourers.
+    const plan = planWorldImport([h(1, 'Salt Road bible'), h(2, 'Magic'), h(3, 'Devourers'), p('They eat salt.'), h(3, 'Salt'), p('White.')], 'bible.md');
+    expect(names(plan)).toEqual([['Salt Road bible', ['Devourers', 'Salt']]]);
+    expect(plan.boards[0]!.cards[0]!.body).toBe('**Magic**\n\nThey eat salt.');
+    expect(plan.boards[0]!.cards[1]!.body).toBe('White.');
+  });
+
+  it('a single heading above the boards after them is kept at the end of the last card', () => {
+    const plan = planWorldImport([h(2, 'Magic'), h(3, 'Devourers'), p('Hungry.'), h(2, 'Places'), h(3, 'Harbour'), p('Wet.'), h(1, 'Appendix'), p('Notes at the end.')], 'bible.md');
+    expect(names(plan)).toEqual([
+      ['Magic', ['Devourers']],
+      ['Places', ['Harbour']],
+    ]);
+    expect(plan.boards[1]!.cards[0]!.body).toBe('Wet.\n\n**Appendix**\n\nNotes at the end.');
+    const bare = planWorldImport([h(2, 'Magic'), h(3, 'Devourers'), h(2, 'Places'), h(3, 'Harbour'), p('Wet.'), h(1, 'Appendix')], 'bible.md');
+    expect(bare.boards[1]!.cards[0]!.body).toBe('Wet.\n\n**Appendix**');
+  });
+
+  it('a heading above the boards between them goes to the start of the next card, on the next board', () => {
+    const plan = planWorldImport([h(1, 'Bible'), h(3, 'Magic'), h(4, 'Devourers'), h(2, 'Part two'), h(3, 'Places'), h(4, 'Harbour'), p('Wet.')], 'bible.md');
+    expect(names(plan)).toEqual([
+      ['Magic', ['Devourers']],
+      ['Places', ['Harbour']],
+    ]);
+    expect(plan.boards[1]!.cards[0]!.body).toBe('**Part two**\n\nWet.');
+  });
 });
+
