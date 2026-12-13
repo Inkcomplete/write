@@ -253,3 +253,118 @@ describe('lines on the Board', () => {
   });
 
 });
+
+describe('how a line runs', () => {
+  const path = (key: string, cls = 'world-line-hit') => document.querySelector(`[data-line="${key}"] .${cls}`)?.getAttribute('d');
+  const head = (key: string) => document.querySelector(`[data-line="${key}"] .world-line-head`)?.getAttribute('points');
+
+  it('cards level with each other: one straight line between their facing sides, the head pointing into the left side', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    await store.setLine(pid, a, b, {});
+    await openBoard();
+    await waitFor(() => expect(path(`${a}>${b}`)).toBe('M320 140 L500 140'));
+    expect(path(`${a}>${b}`, 'world-line')).toBe('M320 140 L495 140');
+    expect(head(`${a}>${b}`)).toBe('500,140 490,145 490,135');
+  });
+
+  it('placed diagonally: an elbow with a rounded corner, the head pointing down into the top, the label on the longest segment', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 400);
+    await store.setLine(pid, a, b, { label: 'feeds' });
+    await openBoard();
+    await waitFor(() => expect(path(`${a}>${b}`)).toBe('M320 140 L620 140 Q630 140 630 150 L630 400'));
+    expect(path(`${a}>${b}`, 'world-line')).toBe('M320 140 L620 140 Q630 140 630 150 L630 395');
+    expect(head(`${a}>${b}`)).toBe('630,400 625,390 635,390');
+    // Along 310, then down 260: the label at the middle of the first.
+    expect(document.querySelector<HTMLElement>(`[data-line-at="${a}>${b}"]`)!.style.transform).toBe('translate(475px, 140px)');
+  });
+
+  it('the head points up into a bottom side, and left into a right side', async () => {
+    const a = await card('Devourers', 60, 400);
+    const b = await card('The Emptiness', 500, 80);
+    const c = await card('Salt', 1100, 800);
+    const d = await card('Iron', 1100, 400);
+    await store.setLine(pid, a, b, {});
+    await store.setLine(pid, c, d, {});
+    await store.setLine(pid, d, a, {});
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(3));
+    // Both lines use Devourers' right side, so they are spread along it, 8 either side of its middle (460).
+    expect(path(`${a}>${b}`)).toBe('M320 452 L620 452 Q630 452 630 442 L630 200');
+    expect(head(`${a}>${b}`)).toBe('630,200 635,210 625,210');
+    // Iron to Devourers, level: straight, into Devourers' right side.
+    expect(path(`${d}>${a}`)).toBe('M1100 468 L320 468');
+    expect(head(`${d}>${a}`)).toBe('320,468 330,463 330,473');
+  });
+
+  it('a click near any segment of an elbow, or on its corner, takes the line; the empty corner of the L does not', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 400);
+    await store.setLine(pid, a, b, {});
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(1));
+    const tools = () => screen.queryByRole('group', { name: 'The line from “Devourers” to “The Emptiness”' });
+    for (const [x, y] of [
+      [475, 145],
+      [634, 300],
+      [627, 143],
+    ] as const) {
+      tap(viewport(), x, y);
+      await waitFor(() => expect(tools()).not.toBeNull());
+      tap(viewport(), 900, 900);
+      await waitFor(() => expect(tools()).toBeNull());
+    }
+    for (const [x, y] of [
+      [560, 250],
+      [330, 390],
+    ] as const) {
+      tap(viewport(), x, y);
+      expect(tools()).toBeNull();
+    }
+  });
+
+  it('three lines out of one side of a card leave it at their own points, 16 apart, in the order that keeps them from crossing', async () => {
+    const a = await card('Devourers', 60, 400);
+    const b = await card('The Emptiness', 500, 60);
+    const c = await card('Salt', 500, 400);
+    const d = await card('Iron', 500, 800);
+    await store.setLine(pid, a, d, {});
+    await store.setLine(pid, a, c, {});
+    await store.setLine(pid, a, b, {});
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(3));
+    expect(path(`${a}>${b}`)).toBe('M320 444 L620 444 Q630 444 630 434 L630 180');
+    expect(path(`${a}>${c}`)).toBe('M320 460 L500 460');
+    expect(path(`${a}>${d}`)).toBe('M320 476 L620 476 Q630 476 630 486 L630 800');
+  });
+
+  it('while a card is dragged, its line’s label keeps clear of the label of a line that is not moving', async () => {
+    const a = await card('Devourers', 60, 400);
+    const b = await card('The Emptiness', 900, 400);
+    const c = await card('Salt', 480, 80);
+    const d = await card('Iron', 480, 700);
+    await store.setLine(pid, a, b, { label: 'feeds' });
+    await store.setLine(pid, c, d, { label: 'rusts' });
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(2));
+    const at = (key: string) => {
+      const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(document.querySelector<HTMLElement>(`[data-line-at="${key}"]`)!.style.transform)!;
+      return { x: Number(m[1]), y: Number(m[2]) };
+    };
+    // Both chips are 54 by 24 ("feeds" and "rusts", five letters each): apart when 54 across or 24 down.
+    const apart = () => {
+      const [p, q] = [at(`${a}>${b}`), at(`${c}>${d}`)];
+      return Math.abs(p.x - q.x) >= 54 || Math.abs(p.y - q.y) >= 24;
+    };
+    expect(apart()).toBe(true);
+    fireEvent.pointerDown(item(b), { pointerId: 1, button: 0, clientX: 1000, clientY: 420, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 1010, clientY: 420, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 1020, clientY: 420, isPrimary: true });
+    await waitFor(() => expect(document.querySelector(`[data-line="${a}>${b}"] .world-line-hit`)?.getAttribute('d')).toBe('M320 460 L920 460'));
+    expect(apart()).toBe(true);
+    // Not snapped back to the middle of its line either.
+    expect(at(`${a}>${b}`).x).not.toBe(620);
+    fireEvent.pointerUp(viewport(), { pointerId: 1, clientX: 1020, clientY: 420, isPrimary: true });
+  });
+});

@@ -1,7 +1,7 @@
-// Lines on the Board (Task 7, plan D4). Pure: a line runs along the segment joining two cards'
-// centres, from where it leaves the source card's rectangle to where it meets the target's, with an
-// arrowhead at the target. A pair of opposite lines is drawn either side of that segment. Hit-testing
-// is the distance from a point to a segment.
+// Lines on the Board (Task 7, plan D4). Pure: the segment joining two cards' centres, from where it
+// leaves the source card's rectangle to where it meets the target's (a pair of opposite lines either
+// side of it), which src/world/route.ts keeps as its last resort; hit-testing is the distance from a
+// point to the nearest segment of a line's route; the arrowhead sits on its last segment.
 import type { Rect } from './types';
 
 export type Point = { x: number; y: number };
@@ -67,11 +67,18 @@ export function distanceToSegment(p: Point, s: Segment): number {
   return Math.hypot(p.x - (s.x1 + t * dx), p.y - (s.y1 + t * dy));
 }
 
-/** The id of the segment nearest `p` within `tolerance`, or null. */
-export function hitLine(p: Point, segments: readonly { id: string; s: Segment }[], tolerance: number): string | null {
+/** How far `p` is from the nearest segment of a polyline (a line's route; a rounded corner lies within 3.6 of its sharp one). */
+export function distanceToRoute(p: Point, points: readonly Point[]): number {
+  let best = Infinity;
+  for (let i = 1; i < points.length; i++) best = Math.min(best, distanceToSegment(p, { x1: points[i - 1]!.x, y1: points[i - 1]!.y, x2: points[i]!.x, y2: points[i]!.y }));
+  return best;
+}
+
+/** The id of the line (its route's points) nearest `p` within `tolerance`, or null. */
+export function hitLine(p: Point, lines: readonly { id: string; points: readonly Point[] }[], tolerance: number): string | null {
   let best: { id: string; d: number } | null = null;
-  for (const { id, s } of segments) {
-    const d = distanceToSegment(p, s);
+  for (const { id, points } of lines) {
+    const d = distanceToRoute(p, points);
     if (d <= tolerance && (!best || d < best.d)) best = { id, d };
   }
   return best?.id ?? null;

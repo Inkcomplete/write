@@ -1053,7 +1053,7 @@ export default function WorldBoard({
             ))}
           </ul>
           {/* After the cards, so they come first in Tab order; drawn under them by z-index (world.css). */}
-          <WorldLines ref={lines} world={world} boardId={boardId} rects={rects} selected={selected} onGo={onGo} />
+          <WorldLines ref={lines} world={world} boardId={boardId} rects={rects} selected={selected} onGo={onGo} labelScale={Math.ceil(Number(unzoomLabel(view)) * 4) / 4} />
         </div>
         <div ref={boxEl} className="world-select-box" aria-hidden="true" />
       </div>
