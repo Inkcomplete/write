@@ -126,11 +126,12 @@ describe('continue in the book', () => {
   });
 
   it('Accept and Dismiss buttons beside the suggestion work by mouse or touch without taking focus from the text', async () => {
-    // Accepting changes the text, so a new suggestion may be asked for 30 ms later, before or after
-    // the ' x' below (a loaded machine is slower): a ' Rain.' for either order.
+    // Accepting changes the text, so Continue asks again after the pause: on a busy machine that can
+    // come before ' x' is typed, and typing then asks once more. Either way ' Rain.' is what comes.
     fake.script({ value: '', deltas: [' The quay flooded.'] }, { value: '', deltas: [' Rain.'] }, { value: '', deltas: [' Rain.'] });
     const user = userEvent.setup();
     const { box, editor } = await typeAtEndOfScene(' Then');
+    const ghost = () => box.querySelector('.continue-ghost');
     const accept = await screen.findByRole('button', { name: 'Accept' });
     const dismiss = screen.getByRole('button', { name: 'Dismiss' });
     expect(box).not.toContainElement(accept); // outside the text
@@ -139,17 +140,21 @@ describe('continue in the book', () => {
     await user.click(accept);
     expect(editor.getText()).toBe('The tide rose. Then The quay flooded.');
     expect(document.activeElement).toBe(box);
-    // The accepted suggestion and its buttons go (a button that comes back belongs to the next one).
-    await waitFor(() => {
-      const ghost = box.querySelector('.continue-ghost');
-      if (ghost) expect(ghost).toHaveTextContent('Rain.');
-      else expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-    });
+    // The accepted suggestion has gone, and its buttons with it (unless the next suggestion is already up).
+    await waitFor(
+      () => {
+        expect(ghost()?.textContent ?? '').not.toContain('The quay flooded.');
+        if (!ghost()) expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+      },
+      { timeout: 5000 },
+    );
     act(() => {
       editor.commands.insertContent(' x');
     });
+    await waitFor(() => expect(ghost()).toHaveTextContent('Rain.'), { timeout: 5000 });
     await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
-    expect(box.querySelector('.continue-ghost')).toBeNull();
+    await waitFor(() => expect(ghost()).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull(), { timeout: 5000 });
     expect(editor.getText()).toBe('The tide rose. Then The quay flooded. x');
     expect(document.activeElement).toBe(box);
   });

@@ -2,7 +2,7 @@
 
 This manual covers what is live today at https://inkcomplete.github.io/write/. It grows with every release. For what is coming, see [FEATURES.md](FEATURES.md).
 
-Last updated: 8 December 2026.
+Last updated: 12 December 2026.
 
 ![The Inkcomplete home screen in the dark look: three books, one with its cover, then Start a new book with the choice between a novel and a screenplay, and Open a book from a zip file, Open a book from storage and Settings beside it](screenshots/overview.png)
 
@@ -79,7 +79,7 @@ The screen has three parts.
 - **Binder** (left): your book's chapters, sections, scenes and sketchpads, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then, each with a small icon, **Book details** (section 44), **Find and replace** (section 43), **Export (save a copy)** (a menu: **Word document (.docx)**, **Markdown (.md)**, **E-book (.epub)**, **Printed book (PDF)** and **Book as a zip file**; sections 7, 37, 45 and 46), **Import a manuscript** (section 6), **Sharing** (in a novel; section 52) and **Trash** (section 42). Under them is **Wordict · progress** (section 47), with today's words under it, for example "120 of 500 words today". The book's total word count is at the foot of the binder.
 - **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text are also **Aa** (how the page looks, section 38), **Insert picture** (section 39) and **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35). Under them, in a line of their own, are **Make a promise** (section 48) and **Focus** (section 49).
 
-![The writing screen in the dark look: the binder with chapters, scenes and the story bible on the left, a scene in the middle with Aa, Insert picture and Add a note above it and a paused promise and Focus under them, and the scene card on the right](screenshots/write.png)
+![The writing screen in the dark look: the binder with chapters, scenes, a sketchpad in violet and the story bible on the left, a scene in the middle with Aa, Insert picture and Add a note above it and a paused promise and Focus under them, and the scene card on the right](screenshots/write.png)
 - **Inspector** (right): three tabs, **Scene card** for the open scene, **Assistant** for Claude's help (sections 17 to 23) and **History** for the scene's earlier versions (section 41).
 
 The bar at the top shows **All books**, the book's title and its four views as large tabs: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35). The one you are in is highlighted. At the right are whether your work is saved (section 11) and **Settings**. The words that say whether your work is saved are also a link to the book's storage screen (section 9). On a phone the tabs show only the module names, and the bar takes more than one row.
@@ -557,6 +557,10 @@ An entry saves as you type, exactly as a scene does: each keystroke is noted dow
 - Panels show only in the **Write** view of a novel and the **Script** view of a screenplay, whatever is open there, and not on the Trash, Pictures, Find and replace and other pages reached from the binder. They hide in focus mode and on the other views, and come back when you return. On a screen narrower than 760 pixels, **Pin open** is not offered and pinned panels are not shown.
 - Which entries are pinned, and where each panel is and how big, are remembered for each book on this device only. Nothing about pins is written to the book, synced, counted by Wordict, kept in History or sent to Claude.
 
+![The entry Marit open, and the ⋯ menu beside it in the binder with Add a note…, See its notes, Rename…, Pin open and Move to trash; above the entry text, Move to trash sits beside Add a note and Notes · 1, with an orange edge](screenshots/sideworld-menu.png)
+
+![Two pinned entries, Marit and Skerry Light, in small panels floating over the scene Supplies by Boat, each with Move, Open and Unpin in its header](screenshots/sideworld-pinned.png)
+
 **What Claude is sent from it.** Only with the assistant on (sections 17 to 23). A continuation, notes and a question send the entries whose title or other name appears in the scene (in its title, synopsis or text, as a whole word, whatever the capital letters): each such entry's title, other names and text. At most about 6,000 tokens of entries go with one request. When more are named, the ones named nearest the end of the scene go first, and an entry is sent whole or not at all, so an entry larger than about 6,000 tokens on its own is never sent with these. A whole-book check sends every entry (section 22). A typo check sends no entry; it only uses the titles and other names, here in your browser, so that a fix does not change them.
 
 **On two devices.** Entries sync like scenes. If the same entry was changed on two devices, the **Needs your attention** screen shows both versions, with any differences in **Title**, **Type** and **Also called** listed above them, for example "Type: “Character” on this device, “Place” on the other device." The screen then says "These story bible entries were changed on this device and on another. Nothing has been lost: choose which text to keep." (or "These scenes and story bible entries…" when both kinds are waiting). Choose **Keep this device** or **Keep other device**; there is no **Keep both** for an entry. "“Keep this device” and “Keep other device” keep the version you do not choose in the trash." An entry you moved to the trash here but that was changed on the other device says "This entry was removed on this device. “Keep it removed” keeps the other device’s version in the trash." An entry with no title is shown as "Untitled entry".
@@ -650,6 +654,8 @@ Procrastinote is also the name of the page that lists every note in the book: yo
 **Add a sketchpad.** **Add sketchpad** at the top of the binder adds one at the top level; **Add sketchpad** in a folder's **⋯** menu (a chapter, section, act or part) adds one there. It opens at once, called "Untitled sketchpad". To turn an existing scene into a sketchpad, choose **Turn into a sketchpad** in its menu; **Turn into a scene** turns it back. Nothing in the text changes, but turning a page into a sketchpad (or back) clears its undo history: **Ctrl+Z** cannot go back past that point.
 
 **How a sketchpad looks.** In the binder a sketchpad has a small sketchpad icon (a spiral-bound pad with a pencil line on it) before its title, and its title is in a colour of its own, violet, so it stands apart from the scenes (screen readers hear "Sketchpad"). **Add sketchpad** carries the same icon. A sketchpad made before they were called sketchpads keeps its title, such as "Untitled note", until you rename it. The editor's heading says "Sketchpad" and its word count, and the text box is called "Sketchpad text". The **Scene card** tab shows the heading **Sketchpad**, then "Not part of the book." and a link, **Listed in Procrastinote · notes**, which opens the Procrastinote page (section 35). Below that are only two things: its **Sketchpad title** and its **Labels**.
+
+![The sketchpad Ending ideas open: in the binder its row is violet with the sketchpad icon, the heading says "Sketchpad" and "25 words", and the Scene card tab shows Sketchpad, "Not part of the book.", Listed in Procrastinote · notes, Sketchpad title and Labels](screenshots/sketchpad.png)
 
 **What a sketchpad is left out of.**
 
@@ -1514,7 +1520,7 @@ Above the text, choose **Make a promise**. The window **A promise** says: "Say h
 2. Tick **Promise the same every day** if you want it to start again each day.
 3. Choose **Promise**.
 
-![The promise above the text: You can pause in 0:44:50, 290 words to go](screenshots/promise.png)
+![The promise above the text: "You can pause in: 0:44:50 · 284 words to go", with Focus beside it](screenshots/promise.png)
 
 **Make a promise** becomes the promise itself, for example "You can pause in: 0:44:53 · 284 words to go". The clock runs while you type. If you stop typing for a minute, it waits: "Paused at 0:44:50. It runs when you type." Words count as in Wordict (section 47). After **Promise** the cursor is back in the text: where you left it, or at the end of the text if you had not clicked in it yet.
 
@@ -1536,7 +1542,7 @@ While today's promise is still running, you cannot make another. With counting t
 
 Above the text of a scene or sketchpad, choose **Focus**, or press **Ctrl+Alt+F** (Cmd+Option+F on a Mac). The binder, the tabs and the rest of the page go away; the text keeps its look. A bar at the foot shows your promise (section 48; not on a sketchpad), the words of this session (for example "19 words this session"), whether the book is saved, **Focus settings** and **Leave focus mode**.
 
-![Focus mode: the text alone, with the earlier paragraph faded and a bar at the foot](screenshots/focus.png)
+![Focus mode: the text alone in the middle of the screen, and a bar at the foot with the promise clock, "6 words this session", Focus settings and Leave focus mode](screenshots/focus.png)
 
 **Focus settings** (also in **Settings**, under **Focus mode**):
 
@@ -1712,6 +1718,8 @@ Plotris (the plot grid, section 26) hides a small game. It is original to Inkcom
 **Opening it.** In the plot grid, double-click (on a phone or tablet, double-tap) the word **Plotris** in the heading **Plotris · plot grid**. Or, with the cursor anywhere in the plot grid but not in a text field, type the letters `p l o t r i s` one after the other within 3 seconds. It works in novels and screenplays. The window **Plotris, the game** opens on a start screen: "Scene cards are falling. Fill a row to tie up a plot line.", the keys, and **Start**. Nothing falls until you choose **Start**.
 
 **Playing.** Clusters of scene cards fall into a grid of plot lines, 8 squares wide and 14 high. There are eight pieces, of one to five cards. A full row is a plot line tied up: it clears, and the rows above it move down. **Next** shows the piece that comes after this one. The cards fall faster every 5 lines tied up.
+
+![Plotris, the game, over the plot grid: a few scene cards stacked at the foot of the board, Next with the piece to come, "Words: 54" and "Lines tied up: 0", and the Left, Rotate, Right, Down, Drop and Pause buttons under the board](screenshots/plotris-game.png)
 
 The keys (also listed on the start screen and while paused):
 
