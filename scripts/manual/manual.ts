@@ -200,8 +200,12 @@ export function buildManual(markdown: string, options: ManualOptions): Manual {
           const t = title ? ` title="${title.replace(/"/g, '&quot;')}"` : '';
           const outward = leavesManual(out);
           inLink += 1;
-          const inner = this.parser.parseInline(tokens);
-          inLink -= 1;
+          let inner: string;
+          try {
+            inner = this.parser.parseInline(tokens);
+          } finally {
+            inLink -= 1;
+          }
           return `<a href="${out.replace(/"/g, '&quot;')}"${t}${outward ? NEW_TAB : ''}>${inner}${outward ? NEW_TAB_NOTE : ''}</a>`;
         },
         image({ href, title, text }) {
@@ -214,7 +218,7 @@ export function buildManual(markdown: string, options: ManualOptions): Manual {
             src = to;
           }
           const t = title ? ` title="${title.replace(/"/g, '&quot;')}"` : '';
-          const alt = text.replace(/"/g, '&quot;');
+          const alt = escapeHtml(text);
           const img = `<img src="${src}" alt="${alt}"${t} loading="lazy">`;
           // A picture of the app is shown smaller than it is: pressing it opens the file itself, full size.
           if (inLink || ABSOLUTE.test(href)) return img;
