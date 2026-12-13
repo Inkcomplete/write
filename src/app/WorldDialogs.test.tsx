@@ -270,6 +270,24 @@ describe('Merge into… and Mark all cards as…', () => {
     expect(back.lines).toEqual([{ from: dev, to: salt, label: 'craves' }]);
   });
 
+  it('undoing a merge after one merged card was moved says only some of it was undone', async () => {
+    const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
+    openApp(worldHref(pid));
+    await boardMenu('Magic');
+    await userEvent.click(await screen.findByRole('button', { name: 'Merge into…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Merge “Magic” into…' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Multiverse' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    await screen.findByText('Merged “Magic” into “Multiverse”.');
+    // Another device (or the writer, elsewhere) moves one merged card.
+    await store.placeCards(pid, [{ id: salt, x: 1200, y: 900 }]);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Some of that could not be undone.')).toBeVisible();
+    const w = await world();
+    expect(w.cards.get(dev)!.boardId).toBe(magic);
+    expect(w.cards.get(salt)).toMatchObject({ boardId: multiverse, x: 1200, y: 900 });
+  });
+
   it('Merge into… is one undo step: Ctrl+Z undoes it and Shift+Ctrl+Z merges again', async () => {
     openApp(worldHref(pid));
     await boardMenu('Magic');

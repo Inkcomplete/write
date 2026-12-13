@@ -2904,17 +2904,21 @@ export class ProjectStore {
   /**
    * Undoes a merge: each card still on `into` where the merge put it, and not in the trash, goes
    * back to `from` at its old place (one moved or trashed since, here or on another device, stays
-   * where it is now); the area is removed and the board comes back.
+   * where it is now); the area is removed and the board comes back. Resolves how many cards went
+   * back and how many were left where they are.
    */
-  async undoMerge(projectId: string, undo: MergeUndo): Promise<void> {
-    await this.tx('rw', this.worldTables, async () => {
+  async undoMerge(projectId: string, undo: MergeUndo): Promise<{ back: number; left: number }> {
+    return this.tx('rw', this.worldTables, async () => {
+      let back = 0;
       for (const c of undo.cards) {
         const to = undo.to?.find((t) => t.id === c.id);
-        await this.updatePlacing(projectId, c.id, (p) =>
-          p.board.v === undo.intoId && p.bin.v === 'no' && (!to || (p.place.v.x === to.x && p.place.v.y === to.y))
-            ? { ...p, board: setReg(p.board, undo.fromId), place: setReg(p.place, { x: coord(c.x), y: coord(c.y) }) }
-            : p,
-        );
+        let moved = false;
+        await this.updatePlacing(projectId, c.id, (p) => {
+          if (p.board.v !== undo.intoId || p.bin.v !== 'no' || (to && (p.place.v.x !== to.x || p.place.v.y !== to.y))) return p;
+          moved = true;
+          return { ...p, board: setReg(p.board, undo.fromId), place: setReg(p.place, { x: coord(c.x), y: coord(c.y) }) };
+        });
+        if (moved) back++;
       }
       if (undo.areaId) {
         await this.updateBoardFile(projectId, undo.intoId, (b) => {
@@ -2923,6 +2927,7 @@ export class ProjectStore {
         });
       }
       await this.updateBoardFile(projectId, undo.fromId, (b) => ({ ...b, bin: setReg(b.bin, 'no') }));
+      return { back, left: undo.cards.length - back };
     });
   }
 
