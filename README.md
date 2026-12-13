@@ -24,7 +24,7 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 *Claude built most of this... Claude built himself in too. If you don't write, Claude might.*
 
-![Inkcomplete's writing view in the dark look: the four views as large tabs across the top (Write, Make a Scene · corkboard, Plotris · plot grid, Procrastinote · notes), the binder on the left with Add chapter, Add section, Add scene and Add sketchpad, three chapters with their scenes and the sketchpad "Ending ideas" in violet, then Sideworld · story bible, a scene in the middle with Aa, Insert picture, Add a note, a paused promise ("Paused at 0:44:50. It runs when you type.") and Focus above its text, and the scene card with its status, Complete and labels on the right, beside the Assistant and History tabs](docs/screenshots/write.png)
+![Inkcomplete's writing view in the dark look: the five views as large tabs across the top (Write, Make a Scene · corkboard, Plotris · plot grid, Rule the World · world building, Procrastinote · notes), the binder on the left with Add chapter, Add section, Add scene and Add sketchpad, three chapters with their scenes and the sketchpad "Ending ideas" in violet, then Sideworld · story bible, a scene in the middle with Aa, Insert picture, Add a note, a paused promise ("Paused at 0:44:50. It runs when you type.") and Focus above its text, and the scene card with its status, Complete and labels on the right, beside the Assistant and History tabs](docs/screenshots/write.png)
 
 ![A sketchpad open: the binder row "Ending ideas" with its pad-and-pencil icon in violet, two lines of ideas in the middle, and on the right Sketchpad, "Not part of the book.", "Listed in Procrastinote · notes", the sketchpad title and its labels](docs/screenshots/sketchpad.png)
 
@@ -140,6 +140,18 @@ If something does not work, or you are missing something, please [open an issue]
 - **Plotris (plot grid).** Choose Plotris · plot grid to see your scenes as rows. Add a plot line for each thread you follow, such as a debt or a romance, and write a short note where it touches a scene. Pick a beat template to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more. Its heading hides a small game of falling scene cards (manual, section 53).
 - **Procrastinote (notes).** Stick a post-it note on words, a scene, a chapter, a story bible entry, a plot grid cell or a plot line, or keep loose notes. Select words and choose Add a note, or use Add a note… in a menu. A scene's notes show beside its text; reply, resolve, recolour, attach them to something else, or move them to the trash, and delete them for good from there. See them all on the Procrastinote · notes page, with filters and search.
 
+### Build your world
+
+- **Rule the World (world building).** Choose Rule the World · world building at the top of a book. Add a board for each part of your world, put a card on it for each thing in it, and mark each card as an Idea, Settled or an Open question. Drag cards into named areas, and drag from a card's edge to another card to draw a line, then type what it means ("feeds", "needs"). Link to… draws a line to a card on another board. Select a card and everything it does not touch fades. Outline lists the same cards for the keyboard and screen readers.
+- **Bring the bible you have.** Import a document… reads a Word, Markdown or plain-text file on your device and makes a board per chapter and a card per heading, after showing you what it will make. It never changes a board you already have.
+- **Plain files.** Boards and cards are small text files in the book's `world` folder: they sync and go in the zip, and are left out of every export. Send to Sideworld… copies a card into the story bible.
+
+![Rule the World: the board Skerry Light with two areas, cards joined by labelled lines, one card selected so the rest fade, and its side panel open](docs/screenshots/world-board.png)
+
+![The Outline of Rule the World: the same board as a list, each area a group and each card a row with its state and connections](docs/screenshots/world-outline.png)
+
+![Import a document: three boards to be made from a Markdown file, with how many cards each, a tick to import it and the state its cards start as](docs/screenshots/world-import.png)
+
 ### Make it look your way, and add pictures
 
 - **How the page looks.** Choose Aa above the text, or go to Settings, How the page looks, to pick the typeface, text size, line spacing and page width. Back to the usual look undoes it. The look follows you to your other devices; light or dark (in Settings) is chosen per device.
@@ -204,6 +216,9 @@ You need your own Claude API key from Anthropic (console.anthropic.com). Anthrop
 - **Continue my sentence** offers a few grey words after you pause at the end of the text. Tab accepts them; any other key dismisses them.
 - **Notes on my scene** leaves notes on continuity, pacing and repetition in the Assistant tab, and keeps a short list of facts on the scene card.
 - **Ask Claude** answers questions about the scene or, after you confirm, the whole book.
+- **Check against the world’s rules** and **Questions about your world** (both off until you turn them on) let Claude read your Settled cards from Rule the World with notes and questions, and answer questions about a card. Nothing on a board is sent by opening or editing it, and pictures never go, only their descriptions.
+
+![Ask Claude on a card in Rule the World: the card's connections, the three ready questions, and Claude's answer with Keep as a card](docs/screenshots/world-ask.png)
 
 Cost: fixes and continuations use a small, cheap model and cost very little. Notes, questions and whole-book checks use a larger model and cost more. The whole-book check shows an estimated price and waits for you before anything is sent. Settings shows a running counter, "Usage this session". The [manual](docs/MANUAL.md) has the details and the limits.
 
