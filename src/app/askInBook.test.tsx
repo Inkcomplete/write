@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
 import { flushPendingSave } from './autosave';
 import { getStore } from './store';
+import { useWorld } from './useWorld';
 import { bookHref } from './router';
 import { resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
@@ -418,6 +419,36 @@ describe('Check the whole book', () => {
     expect(items).toEqual(['Scene 1: Low water', 'Scene 2: High tide', 'The book as a whole']);
     expect(editor.getText()).toBe(BODY);
     await waitFor(() => expect(live()).toHaveTextContent('Claude found 3 things to look at in the book.'));
+  });
+
+  it('the world’s rules are read again when the book is sent: a switch turned off meanwhile sends none, a card changed meanwhile goes as it is now', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0, state: 'settled' });
+    await saveSettings({ assistant: { worldRules: 'on' } });
+    fake.tokens = 50;
+    fake.script({ value: { findings: [] } }, { value: { findings: [] } });
+    const { user } = await openAsk();
+    // The card changes after the confirmation opened: what goes is the card as it is when sent.
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await confirmGroup();
+    const { meta } = await store.readCard(pid, card);
+    await store.writeCard(pid, meta, 'They eat iron now.');
+    await useWorld.getState().load(pid);
+    await user.click(ask().getByRole('button', { name: 'Send the whole book' }));
+    await ask().findByText('Claude found nothing to point out in this book.');
+    expect(fake.requests[0]!.stable.join('\n')).toContain('They eat iron now.');
+    expect(fake.requests[0]!.stable.join('\n')).not.toContain('They eat salt.');
+    // The switch goes off after the confirmation opened: no card goes.
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await confirmGroup();
+    await saveSettings({ assistant: { worldRules: 'off' } });
+    await user.click(ask().getByRole('button', { name: 'Send the whole book' }));
+    await waitFor(() => expect(fake.requests).toHaveLength(2));
+    const second = JSON.stringify(fake.requests[1]);
+    expect(second).not.toContain('Devourers');
+    expect(second).not.toContain('They eat iron');
+    expect(fake.requests[1]!.instructions).not.toContain('world’s rules');
   });
 
   it('when the exact count is well above the estimate, the writer is asked again with the exact number', async () => {

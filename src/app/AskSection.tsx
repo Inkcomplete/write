@@ -20,11 +20,11 @@
 // question is then the probe). Typing in the manuscript cancels nothing here (these requests never
 // change text); Stop does. Focus moves only after the writer used a control here.
 import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent } from 'react';
-import { askContext, wholeBookInput } from './bookContext';
+import { askContext, loadWorldRules, wholeBookInput } from './bookContext';
 import { bookHref, worldHref } from './router';
 import { useWorld } from './useWorld';
 import { isLive } from '../world/model';
-import type { WorldSent } from '../assistant/context';
+import type { ContextInput, WorldSent } from '../assistant/context';
 import { getAssistant } from '../assistant/claudeProvider';
 import { STATUS_TEXT, statusForReason, useAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { Probe, holdProbe } from '../assistant/probe';
@@ -117,6 +117,8 @@ interface Confirm {
   payload: { stable: string[]; volatile: string };
   /** The world's rules sent with the book, when they go. */
   world?: WorldSent;
+  /** The book as gathered, without the world's rules: those are read again when it is sent. */
+  input: ContextInput;
   numbers: { position: number; id: string; title: string }[];
   /** The size the writer is agreeing to. */
   tokens: number;
@@ -326,7 +328,8 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
       }
       const text = bookConfirmText({ words, tokens, model: settings.models.deep, cost: costOf(tokens), bible: input.bible.length > 0, world: world !== undefined });
       focusNext.current = 'confirm';
-      setBook({ step: 'confirm', text, payload, ...(world ? { world } : {}), numbers: sceneNumbers(input), tokens, exact: false });
+      const { world: _rules, ...gathered } = input;
+      setBook({ step: 'confirm', text, payload, ...(world ? { world } : {}), input: gathered, numbers: sceneNumbers(input), tokens, exact: false });
     } catch {
       if (live.current) setBook({ step: 'notice', text: bookFailureText('other') });
     }
@@ -346,13 +349,6 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
     bookArea.current?.focus();
     setBook({ step: 'running', abort });
     announce(BOOK_CHECKING_TEXT);
-    const world = confirmed.world !== undefined;
-    const shape = {
-      model: 'deep' as const,
-      instructions: instructionsFor(bookKind(), 'wholeBook', { world }),
-      ...confirmed.payload,
-      schema: wholeBookSchema(world),
-    };
     const end = (next: Book) => {
       const onStop = document.activeElement === stopBookButton.current;
       setBook(next);
@@ -361,6 +357,24 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
     let token: number | null = null;
     let started = false;
     try {
+      // The world's rules are read again now (the key, the switch and the book's assistant checked
+      // again, the cards as they are now). They go only if the writer agreed to send them: a
+      // switch turned on since adds nothing to what was agreed.
+      let sent: Confirm = confirmed;
+      if (confirmed.world) {
+        const rules = await loadWorldRules(projectId);
+        if (!live.current) return;
+        const { world: fresh, ...payload } = estimateWholeBook({ ...confirmed.input, ...(rules ? { world: rules } : {}) });
+        const { world: _agreed, ...rest } = confirmed;
+        sent = { ...rest, payload, ...(fresh ? { world: fresh } : {}) };
+      }
+      const world = sent.world !== undefined;
+      const shape = {
+        model: 'deep' as const,
+        instructions: instructionsFor(bookKind(), 'wholeBook', { world }),
+        ...sent.payload,
+        schema: wholeBookSchema(world),
+      };
       if (!confirmed.exact) {
         let exact: number | null = null;
         try {
@@ -373,7 +387,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
         if (exact !== null && exact > WHOLE_BOOK_LIMITS.maxInputTokens) return end({ step: 'notice', text: bookTooLargeText(exact) });
         if (exact !== null && exact > confirmed.tokens * WHOLE_BOOK_LIMITS.recountMargin) {
           focusNext.current = 'confirm';
-          return end({ ...confirmed, text: bookRecountText({ tokens: exact, cost: costOf(exact) }), tokens: exact, exact: true });
+          return end({ ...sent, text: bookRecountText({ tokens: exact, cost: costOf(exact) }), tokens: exact, exact: true });
         }
       }
       token = probe.started();
@@ -392,7 +406,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
       } catch {
         value = null;
       }
-      const groups = groupFindings(value, confirmed.numbers, confirmed.world?.rules);
+      const groups = groupFindings(value, sent.numbers, sent.world?.rules);
       if (!groups) return end({ step: 'notice', text: bookFailureText('other') });
       end({ step: 'done', groups });
       announce(bookFoundText(groups.reduce((n, g) => n + g.notes.length, 0)));
