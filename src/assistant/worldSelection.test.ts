@@ -62,6 +62,7 @@ describe('buildSelectionCheck', () => {
         ].join('\n'),
       ],
       volatile: '# The passage the writer highlighted\nThe machine hummed.\nA ghost came home.',
+      passage: 'The machine hummed.\nA ghost came home.',
       schema: SELECTION_SCHEMA,
       sent: { words: 7, settled: ['Devourers', 'Souls'], leftOut: 0 },
       rules: [
@@ -158,6 +159,22 @@ describe('readSelectionFindings', () => {
       { quote: 'A ghost came home.', note: 'The dead return.', rule: { cardId: id(3), title: 'Souls' }, inPassage: true },
       { quote: 'Words not there', note: 'Still shown.', rule: { cardId: id(1), title: 'Devourers' }, inPassage: false },
     ]);
+  });
+
+  it('reads a quote as in the passage with spaces folded and curly and straight quotes alike, and not otherwise', () => {
+    const sent = 'She said, “The dead\n  stay dead.” It’s true.';
+    const read = readSelectionFindings(
+      {
+        findings: [
+          { rule: 1, quote: 'said, "The dead stay dead."', note: 'Folded.' },
+          { rule: 1, quote: "It's   true.", note: 'Straight apostrophe.' },
+          { rule: 1, quote: 'The dead walk.', note: 'Not there.' },
+        ],
+      },
+      rules,
+      sent,
+    )!;
+    expect(read.map((f) => f.inPassage)).toEqual([true, true, false]);
   });
 
   it('cuts more than 10 findings to 10', () => {

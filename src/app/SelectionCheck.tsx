@@ -31,7 +31,7 @@ import {
   type SelectionCheck as Request,
   type SelectionFinding,
 } from '../assistant/worldSelection';
-import { hasSelectedText, selectedPassage } from '../editor/selectionText';
+import { selectedPassage } from '../editor/selectionText';
 import { useSettings } from '../settings/settings';
 import { useVault } from '../vault/vault';
 
@@ -40,6 +40,9 @@ export const SELECTION_SWITCH_OFF = 'To check highlighted text against your worl
 export const SELECTION_NO_SETTLED = 'No card is marked Settled yet, so there is nothing to check against.';
 export const SELECTION_TOO_MANY = 'That is a long passage. Highlight up to 3,000 words, or use Check this scene.';
 export const SELECTION_NOTHING = 'Nothing in the highlighted text breaks a settled rule.';
+export const SELECTION_EARLIER = 'This is for the text you highlighted earlier.';
+export const SELECTION_NOT_VERBATIM = 'Claude’s quote is not word for word in your text.';
+export const SELECTION_NOTHING_HIGHLIGHTED = 'Nothing is highlighted, so nothing would be sent.';
 const UNREADABLE = 'Claude cannot read your boards just now.';
 const TOO_LONG = 'This passage is too long for Claude to check.';
 const REFUSED = 'Claude declined to check this passage.';
@@ -50,27 +53,35 @@ function failureText(reason: UnavailableReason): string {
   return askFailureText(reason);
 }
 
-/** Whether text is highlighted in the editor, and a count that moves with every change of selection or text. */
-function useSelection(editor: Editor | null): { has: boolean; tick: number } {
-  const [state, setState] = useState({ has: false, tick: 0 });
+/**
+ * Whether words are highlighted in the editor (a picture or spaces alone are not words), and, only
+ * while `watch` is set, the highlighted passage itself. State changes only when one of them does,
+ * so typing does not re-render the panel.
+ */
+function useSelection(editor: Editor | null, watch: boolean): { has: boolean; passage: string } {
+  const [state, setState] = useState({ has: false, passage: '' });
   useEffect(() => {
-    if (!editor || editor.isDestroyed) {
-      setState((s) => ({ has: false, tick: s.tick + 1 }));
-      return;
-    }
-    const read = () => setState((s) => ({ has: !editor.isDestroyed && hasSelectedText(editor.state), tick: s.tick + 1 }));
+    const read = () => {
+      const passage = editor && !editor.isDestroyed ? selectedPassage(editor.state) : '';
+      const has = passage !== '' && passageWords(passage) > 0;
+      const next = { has, passage: watch ? passage : '' };
+      setState((s) => (s.has === next.has && s.passage === next.passage ? s : next));
+    };
     read();
+    if (!editor || editor.isDestroyed) return;
     editor.on('transaction', read);
     return () => {
       editor.off('transaction', read);
     };
-  }, [editor]);
+  }, [editor, watch]);
   return state;
 }
 
 interface Result {
-  /** The request as it went: "What is sent" is read from it. */
+  /** The request as it went: "What is sent" is read from it while it runs. */
   request: Request;
+  /** The highlighted passage as read when pressed: a later selection that differs is said to be newer. */
+  passage: string;
   /** Null while Claude is checking. */
   findings: SelectionFinding[] | null;
 }
@@ -80,12 +91,14 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
   const settings = useSettings();
   const { state: vault } = useVault();
   const { probe, mayAsk, status } = useMayAsk(projectId, sceneId);
-  // Re-renders with every change of selection or text, for the button and "What is sent".
-  const { has } = useSelection(editor);
   const [result, setResult] = useState<Result | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [running, setRunning] = useState<AbortController | null>(null);
   const [open, setOpen] = useState(false);
+  // The passage is followed only while "What is sent" is open or a result is shown.
+  const { has, passage: current } = useSelection(editor, open || result !== null);
+  /** Requests aborted because a gate closed: they end without a word. */
+  const gateClosed = useRef(new WeakSet<AbortController>());
   const button = useRef<HTMLButtonElement>(null);
   const checking = useRef(false);
   const live = useRef(true);
@@ -107,6 +120,16 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
   useEffect(() => {
     if (switchedOn) readBookWorld(projectId);
   }, [switchedOn, projectId]);
+  // A gate closed (the switch, the key or the book's assistant): what is out is stopped and its result goes.
+  useEffect(() => {
+    if (switchedOn) return;
+    for (const a of aborts.current) {
+      gateClosed.current.add(a);
+      a.abort();
+    }
+    setResult(null);
+    setNotice(null);
+  }, [switchedOn]);
   // Re-renders when the world changes, for "What is sent".
   useWorld((s) => (s.projectId === projectId ? s.world : null));
 
@@ -115,10 +138,11 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
 
   const statusReason = mayAsk || status === 'ok' ? null : pausedText(STATUS_TEXT[status]);
   const canSend = has && mayAsk && running === null && editor !== null;
-  // What is sent: once a check went, read from that request; before, what a check would send now
-  // (the same builder, with the current selection), built only while the disclosure is open.
-  const preview = !result && open && has && editor ? previewSelectionCheck(projectId, selectedPassage(editor.state)) : null;
-  const sent = result ? result.request.sent : preview;
+  // What is sent: what pressing now would send (the same builder, with the current selection),
+  // built only while the disclosure is open; while a check runs, that request's.
+  const sent = running ? (result?.request.sent ?? null) : open && has ? previewSelectionCheck(projectId, current) : null;
+  // The result is for a passage that is no longer the one highlighted (moved, gone or edited).
+  const earlier = result !== null && result.findings !== null && current !== result.passage;
 
   async function check(): Promise<void> {
     // One check at a time: marked before anything waits, so a second press sends nothing.
@@ -143,7 +167,7 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
     let started = false;
     try {
       const request = await loadSelectionCheck(projectId, passage);
-      if (!live.current) return;
+      if (!live.current || gateClosed.current.has(abort)) return;
       if (abort.signal.aborted) return setNotice(ASK_STOPPED_TEXT);
       // A gate closed meanwhile: the panel already says why.
       if (request === 'blocked') return;
@@ -151,7 +175,7 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
       if (request === 'no-settled') return setNotice(SELECTION_NO_SETTLED);
       // Checked here, before anything is sent.
       if (estimateTokens([request.instructions, ...request.stable, request.volatile]) > NOTES_LIMITS.maxInputTokens) return setNotice(TOO_LONG);
-      setResult({ request, findings: null });
+      setResult({ request, passage, findings: null });
       token = probe.started();
       started = true;
       const answer = await getAssistant().complete<unknown>({
@@ -167,14 +191,14 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
       });
       if (!live.current) return;
       probe.reset();
-      const findings = readSelectionFindings(answer.value, request.rules, passage);
+      const findings = readSelectionFindings(answer.value, request.rules, request.passage);
       if (!findings) {
         setResult(null);
         return setNotice(askFailureText('other'));
       }
-      setResult({ request, findings });
+      setResult({ request, passage, findings });
     } catch (e) {
-      if (!live.current) return;
+      if (!live.current || gateClosed.current.has(abort)) return;
       setResult((r) => (r && r.findings === null ? null : r));
       if (abort.signal.aborted) {
         setNotice(ASK_STOPPED_TEXT);
@@ -228,15 +252,20 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
           {statusReason}
         </p>
       )}
-      {(sent !== null || has) && (
-        <details className="selection-check-sent" onToggle={(e) => setOpen(e.currentTarget.open)}>
-          <summary>What is sent</summary>
-          {sent === 'no-settled' ? <p>{SELECTION_NO_SETTLED}</p> : sent && <p>{selectionSentText(sent)}</p>}
-        </details>
-      )}
+      <details className="selection-check-sent" onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>What is sent</summary>
+        {!running && !has ? (
+          <p>{SELECTION_NOTHING_HIGHLIGHTED}</p>
+        ) : sent === 'no-settled' ? (
+          <p>{SELECTION_NO_SETTLED}</p>
+        ) : (
+          sent && <p>{selectionSentText(sent)}</p>
+        )}
+      </details>
       <div className="selection-check-result" aria-live="polite" aria-busy={running !== null || undefined}>
         {running && <p className="muted">Claude is thinking…</p>}
         {notice && <p className="ask-notice">{notice}</p>}
+        {findings && earlier && <p className="muted">{SELECTION_EARLIER}</p>}
         {findings &&
           (findings.length === 0 ? (
             <p>{SELECTION_NOTHING}</p>
@@ -245,6 +274,7 @@ export default function SelectionCheck({ projectId, sceneId, editor }: { project
               {findings.map((f, i) => (
                 <li key={i} className="note-row">
                   <blockquote className="note-quote">“{f.quote}”</blockquote>
+                  {!f.inPassage && <p className="muted">{SELECTION_NOT_VERBATIM}</p>}
                   <p className="note-text">{f.note}</p>
                   <p className="note-rule-row">
                     <RuleLine projectId={projectId} rule={f.rule} />

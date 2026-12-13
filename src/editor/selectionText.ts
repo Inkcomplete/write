@@ -26,8 +26,3 @@ export function selectedPassage(state: EditorState): string {
   return lines.join('\n').trim();
 }
 
-/** Whether any text (or a picture) is selected: cheaper than reading the passage. */
-export function hasSelectedText(state: EditorState): boolean {
-  const { from, to, empty } = state.selection;
-  return !empty && state.doc.textBetween(from, to, ' ', '￼').trim() !== '';
-}

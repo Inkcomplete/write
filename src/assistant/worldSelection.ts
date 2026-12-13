@@ -38,6 +38,8 @@ export interface SelectionCheck {
   instructions: string;
   stable: string[];
   volatile: string;
+  /** The passage exactly as it goes in `volatile`, under its heading: findings' quotes are looked for in it. */
+  passage: string;
   schema: typeof SELECTION_SCHEMA;
   /** What goes: the passage's words, the settled rules sent by title, and how many settled cards did not fit. */
   sent: { words: number; settled: string[]; leftOut: number };
@@ -49,7 +51,7 @@ export interface SelectionFinding {
   quote: string;
   note: string;
   rule: { cardId: string; title: string };
-  /** Whether the quote occurs in the passage as sent. */
+  /** Whether the quote occurs in the passage as sent (spaces folded, curly and straight quotes alike). */
   inPassage: boolean;
 }
 
@@ -85,6 +87,7 @@ export function buildSelectionCheck(world: Parameters<typeof buildWorldRules>[0]
     instructions: S.instructions,
     stable: [rules.block],
     volatile: `# ${S.passage}\n${text}`,
+    passage: text,
     schema: SELECTION_SCHEMA,
     sent: { words: passageWords(passage), settled: rules.rules.map((r) => r.title), leftOut: rules.leftOut.length },
     rules: rules.rules,
@@ -101,17 +104,26 @@ export function selectionSentText(sent: SelectionCheck['sent']): string {
   return `Sent: the highlighted text (${count(sent.words, 'word', 'words')}) and ${count(sent.settled.length, 'settled card', 'settled cards')}. The rest of the scene is not sent.${left}`;
 }
 
+/** For finding a quote: every run of white space one space, curly and straight quotes alike. */
+const folded = (text: string): string =>
+  text
+    .replace(/\s+/g, ' ')
+    .replace(/[\u201c\u201d\u201e\u201f\u2033]/g, '"')
+    .replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'")
+    .trim();
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * The answer's findings, checked; null if the answer does not have the expected shape. A finding
  * whose `rule` is not the number of a rule that was sent is dropped (compared with `===`, as
- * readNotesAnswer does); one whose quote is not in the passage is kept, marked so. At most
+ * readNotesAnswer does); one whose quote is not in `passage` (the text as sent) is kept, marked so. At most
  * SELECTION_LIMITS.maxFindings.
  */
 export function readSelectionFindings(value: unknown, rules: readonly WorldRuleRef[], passage: string): SelectionFinding[] | null {
   if (!isObject(value) || !Array.isArray(value.findings)) return null;
   const out: SelectionFinding[] = [];
+  const sent = folded(passage);
   for (const raw of value.findings) {
     if (out.length >= SELECTION_LIMITS.maxFindings) break;
     if (!isObject(raw) || typeof raw.quote !== 'string' || typeof raw.note !== 'string') continue;
@@ -119,7 +131,7 @@ export function readSelectionFindings(value: unknown, rules: readonly WorldRuleR
     const quote = raw.quote.trim();
     const note = raw.note.trim();
     if (!rule || quote === '' || note === '') continue;
-    out.push({ quote, note, rule: { cardId: rule.cardId, title: rule.title }, inPassage: passage.includes(quote) });
+    out.push({ quote, note, rule: { cardId: rule.cardId, title: rule.title }, inPassage: sent.includes(folded(quote)) });
   }
   return out;
 }
