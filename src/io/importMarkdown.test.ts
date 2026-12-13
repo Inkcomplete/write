@@ -158,6 +158,16 @@ describe('markdownToBlocks: numbers that do not count 1, 2, 3 are text', () => {
   });
 });
 
+describe('markdownToBlocks: headings', () => {
+  it('a heading holding a line or paragraph separator is still a heading', () => {
+    expect(markdownToBlocks('# One\u2028line\n\n## Two\u2029parts\n\nText')).toEqual([
+      { kind: 'h1', text: 'One\u2028line' },
+      { kind: 'h2', text: 'Two\u2029parts' },
+      { kind: 'p', text: 'Text' },
+    ]);
+  });
+});
+
 describe('Markdown export, then import, gives the stored body back', () => {
   it('nested lists, two lists of one kind that meet, an empty item, strike and underline', () => {
     const stored = [

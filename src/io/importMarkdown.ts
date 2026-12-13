@@ -2,7 +2,7 @@ import { docToMd, LIST_END, LIST_START, mdToDoc, type ListLevel } from '../edito
 import type { Block } from './splitManuscript';
 
 const BREAK = /^(\*\*\*|\* \* \*|---|___|#)$/;
-const HEADING = /^(#{1,6})[ \t]+(.*)$/;
+const HEADING = /^(#{1,6})[ \t]+([^\n]*)$/;
 
 /**
  * `<s>…</s>` (strike-through as HTML; the Markdown export writes it where a GFM reader would not
