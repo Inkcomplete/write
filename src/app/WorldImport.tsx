@@ -2,7 +2,7 @@
 // plain-text file, read on this device, shown as a preview of the boards and cards it would make.
 // Each board can be left out and given the state its cards start in. Nothing is written until
 // Import; importing only adds boards.
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import Modal from './Modal';
 import { STATE_LABELS } from './worldWords';
 import { cardsCount } from './worldUi';
@@ -70,13 +70,17 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
   const [states, setStates] = useState<CardState[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The latest file chosen: a slower read of an earlier one shows nothing when it ends.
+  const latest = useRef(0);
 
   const choose = async (file: File | undefined) => {
     if (!file) return;
+    const token = ++latest.current;
     setProblem(null);
     setPlan(null);
     try {
       const { blocks, dropped } = await read(file);
+      if (token !== latest.current) return;
       const next = planWorldImport(blocks, file.name);
       const said = dropped ? leftOutText(dropped) : '';
       if (next.boards.length === 0) throw new Refused(said ? `${said} ${NOTHING_ELSE}` : EMPTY);
@@ -88,6 +92,7 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
       setStates(next.boards.map(() => 'idea'));
     } catch (e) {
       if (!(e instanceof Refused)) console.error(e);
+      if (token !== latest.current) return;
       setProblem(e instanceof Refused ? e.message : READ_FAILED);
     }
   };

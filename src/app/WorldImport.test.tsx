@@ -72,6 +72,21 @@ describe('Import a document', () => {
     expect(within(dialog).getByText('This adds 3 boards with 6 cards. It never changes or replaces a board you already have.')).toBeVisible();
   });
 
+  it('a slow first file read after a second was chosen does not replace the second’s preview', async () => {
+    const dialog = await openDialog();
+    let release!: (text: string) => void;
+    const held = new Promise<string>((r) => (release = r));
+    const slow = new File(['x'], 'slow.md');
+    Object.defineProperty(slow, 'text', { value: () => held });
+    choose(dialog, slow);
+    choose(dialog, new File([BIBLE], 'bible.md'));
+    await within(dialog).findByRole('table', { name: 'What will be made' });
+    release('## Slow one\n\n### a\n\n## Slow two\n\n### b');
+    await held;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(rows(dialog).map((r) => r.querySelector('th')!.textContent)).toEqual(['Magic', 'Places', 'People']);
+  });
+
   it('unticking a board changes the count sentence and leaves it out', async () => {
     const old = await store.createBoard(pid, 'Old');
     const dialog = await openDialog();
