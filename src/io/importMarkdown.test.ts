@@ -110,9 +110,11 @@ describe('markdownToBlocks: lists', () => {
     expect(markdownToBlocks('- a\n- &nbsp;\n    - b')).toEqual([{ kind: 'list', items: [item(0, false, 'a'), item(0, false, ''), item(1, false, 'b')] }]);
   });
 
-  it('a list marker line in the file never starts a list in the stored body', () => {
-    expect(body('<!-- list -->\n\n- a')).toBe('- a');
-    expect(mdToDoc(body('<!-- list -->\n\n- a')).content!.map((n) => n.type)).toEqual(['paragraph']);
+  it('a list marker line followed by item blocks is the app\'s stored form: a list, even of one item (final review M2, which replaced "never starts a list")', () => {
+    expect(body('<!-- list -->\n\n- a')).toBe('<!-- list -->\n\n- a');
+    expect(mdToDoc(body('<!-- list -->\n\n- a')).content!.map((n) => n.type)).toEqual(['bulletList']);
+    // Followed by anything else, the marker line is still no text.
+    expect(body('<!-- list -->\n\nText')).toBe('Text');
   });
 
   it('a list of exactly one item reads as a paragraph (a lone "- x" stays text; known limit)', () => {
@@ -243,6 +245,29 @@ describe('Markdown export, then import, gives the stored body back', () => {
       expect(docToMd(mdToDoc(stored))).toBe(stored);
       expect(body(guardBody(stored))).toBe(stored);
     }
+  });
+
+  it('the app\'s own stored form, imported as a Markdown file, gives the same stored body (final review M2)', () => {
+    const stored = [
+      'Intro',
+      '<!-- list -->',
+      '- a',
+      '    1. b',
+      '    2. ~~c~~',
+      '        - d',
+      '    -',
+      '- e',
+      '<!-- list -->',
+      '1. x',
+      '2. y',
+      '<!-- end list -->',
+      '3. typed',
+      '<!-- list -->',
+      '- lone',
+      'After',
+    ].join('\n\n');
+    expect(docToMd(mdToDoc(stored))).toBe(stored);
+    expect(body(stored)).toBe(stored);
   });
 
   it('a one-item list whose item is empty comes back as the paragraph "-", not "- &nbsp;" (final review M1)', () => {

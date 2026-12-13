@@ -140,7 +140,9 @@ function listStartsAt(lines: readonly string[], i: number): boolean {
  * counts on from the item before it (see ItemReader). A lone item line, and items with blank
  * lines between them, stay paragraphs. A `<!-- list -->` or `<!-- end list -->` line that starts a
  * block is no text; after a list (the Markdown export writes the end marker between two lists of
- * one kind) the item lines after the end marker are a list even when there is only one.
+ * one kind) the item lines after the end marker are a list even when there is only one. After a
+ * `<!-- list -->` line (the app's own stored form), blocks of one item line each are the items of
+ * one list, up to the end marker or the first block that is not its next item.
  */
 export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[] {
   const lists = opts?.lists ?? true;
@@ -148,6 +150,21 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
   let lines: string[] = [];
   /** After an end marker that closed a list: the next run of lines may be a list of one item. */
   let afterEnd = false;
+  /**
+   * After a `<!-- list -->` line (the app's own stored form): each block of one item line is the
+   * list's next item, until the end marker or the first block that is not its next item.
+   */
+  let stored: { reader: ItemReader; list: Extract<Block, { kind: 'list' }> | null } | null = null;
+  /** Whether `line`, a block by itself, is the next item of the stored-form list; if so it is added. */
+  const storedItem = (line: string): boolean => {
+    if (!stored) return false;
+    const it = stored.reader.read(line);
+    // As the editor reads the stored form, a change of kind at the top level ends the list.
+    if (!it || (it.level === 0 && stored.list && stored.list.items[0]!.ordered !== it.ordered)) return false;
+    if (!stored.list) blocks.push((stored.list = { kind: 'list', items: [] }));
+    stored.list.items.push({ level: it.level, ordered: it.ordered, md: inlineMd(emptyItemText(it.text) ?? trimSpaces(it.text)) });
+    return true;
+  };
   const paragraph = (from: string[]) => {
     if (!from.length) return;
     // A list of one empty item, as the Markdown export writes it (`- &nbsp;`), is the paragraph of its marker, as a list of one item is.
@@ -162,6 +179,11 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
   };
   const endParagraph = () => {
     if (!lines.length) return;
+    if (lines.length === 1 && storedItem(lines[0]!)) {
+      lines = [];
+      return;
+    }
+    stored = null;
     let start = -1;
     if (lists) {
       if (afterEnd && new ItemReader().read(lines[0]!)) start = 0;
@@ -182,10 +204,12 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
     else if (BREAK.test(line)) {
       endParagraph();
       afterEnd = false;
+      stored = null;
       blocks.push({ kind: 'break', text: '' });
     } else if (heading) {
       endParagraph();
       afterEnd = false;
+      stored = null;
       const level = heading[1].length;
       // Deeper headings than ## have no structural meaning here: keep their text.
       blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'p', text: trimSpaces(heading[2]) });
@@ -193,6 +217,7 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
       // HTML comments a reader does not show: no text. The end marker the Markdown export writes
       // between two lists of one kind keeps them two lists.
       afterEnd = line === LIST_END && blocks[blocks.length - 1]?.kind === 'list';
+      stored = line === LIST_START ? { reader: new ItemReader(), list: null } : null;
     } else lines.push(raw.replace(/[ \t]+$/, ''));
   }
   endParagraph();
