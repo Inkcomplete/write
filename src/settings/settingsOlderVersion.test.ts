@@ -129,7 +129,7 @@ describe('a world switch and a device on the older version', () => {
       a.sync();
       b.sync();
       settle([a, b]);
-      expect(['on', 'off']).toContain(a.value(field));
+      expect(a.value(field)).toBe('off');
       const pushes = cloud.pushes;
       settle([a, b]);
       expect(cloud.pushes).toBe(pushes);

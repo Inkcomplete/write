@@ -80,6 +80,16 @@ describe('settings screen', () => {
     await waitFor(async () => expect((await loadSettings()).assistant.notes).toBe('on'));
   });
 
+  it('under the two world switches, one quiet sentence says an older device may switch them back off', async () => {
+    openApp('#/settings');
+    const ask = await screen.findByRole('radiogroup', { name: 'Questions about your world' });
+    const note = screen.getByText('If another of your devices still runs an older version of Inkcomplete, it may switch this back off until it updates.');
+    expect(note).toBeVisible();
+    expect(screen.getAllByText(/older version of Inkcomplete, it may switch this back off/)).toHaveLength(1);
+    // After both switches.
+    expect(ask.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows the two world switches after Notes on my scene, with their notes, off at first, and saves them', async () => {
     const user = userEvent.setup();
     openApp('#/settings');

@@ -455,6 +455,8 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           value={settings.assistant.worldAsk}
           onChange={(v) => assistant({ worldAsk: v as 'on' | 'off' })}
         />
+        {/* Both world switches fail safe: an older device's sync keeps off (src/settings/settings.ts, OFF_WINS). */}
+        <p className="storage-note">If another of your devices still runs an older version of Inkcomplete, it may switch this back off until it updates.</p>
         {projectId && (
           <div className="setting">
             <label className="setting-option">
