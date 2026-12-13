@@ -163,7 +163,8 @@ describe('the Outline', () => {
     // Restored from the Trash screen (another tab, say) before Undo is pressed.
     await store.restoreCard(pid, a);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    // The other card came back: partly undone, not failed.
+    expect(await screen.findByText('Some of that could not be undone.')).toBeVisible();
     await waitFor(async () => expect((await world()).cards.get(b)!.bin).toBe('no'));
   });
 
