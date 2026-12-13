@@ -1,0 +1,102 @@
+// Ask Claude on a card (Rule the World, Task 10): the request of one question about one card, and
+// what the writer is told was sent. Pure: the same world and question give the same bytes.
+//
+// Sent: the card asked about (its text and its lines, out then in, as sentences), every live card
+// one line away in either direction (on any board, in any state, each marked with its state so an
+// idea is not taken for a rule) and the world's settled rules (within WORLD_LIMITS, whatever the
+// rules switch says: this feature has its own). A card given in full as the card or a neighbour is
+// not given again among the rules. Nothing else: a card two lines away, a card in the trash or on a
+// board in the trash is never sent. A picture goes as its description, never its path or caption.
+//
+// `sent` is built from the very lists the request text is written from, so "What is sent" lists
+// exactly what goes.
+import { pictureTextForClaude } from '../project/pictures';
+import { connectionsOf, isLive, type World, type WorldCard } from '../world/model';
+import type { CardState } from '../world/types';
+import { WORLD_ASK_TEXT as A, WORLD_TEXT as T } from './prompts';
+import { buildWorldRules, byCodePoint, cardTitle, lineSentence, oneLine } from './worldRules';
+
+export const READY_QUESTIONS = ['What does this contradict?', 'What is missing here?', 'What follows from this?'] as const;
+
+export interface CardAskRequest {
+  instructions: string;
+  stable: string[];
+  volatile: string;
+  /** What goes, by title: the card, the cards one line away, the settled rules sent, and how many settled cards did not fit. */
+  sent: { card: string; neighbours: string[]; settled: string[]; leftOut: number };
+}
+
+const STATE_SAID: Record<CardState, string> = { settled: A.settled, idea: A.idea, question: A.openQuestion };
+
+/** A line of text that starts with `#` (after any spaces) gets a backslash before it, so it cannot pass for a heading of the request. */
+const noHeadings = (text: string): string => text.replace(/^([ \t]*)#/gm, '$1\\#');
+
+/** A card's text as sent: pictures as their descriptions, no line read as a heading. */
+const textOf = (card: WorldCard): string => noHeadings(pictureTextForClaude(card.body).trim());
+
+/**
+ * The request of `question` about the card, or null when the card is not live (in the trash, on a
+ * board in the trash, or not on a board).
+ */
+export function buildCardAsk(world: World, cardId: string, question: string): CardAskRequest | null {
+  const card = world.cards.get(cardId);
+  if (!card || !isLive(world, card)) return null;
+  const boardName = (c: WorldCard) => oneLine(world.boards.find((b) => b.id === c.boardId)?.name ?? '') || T.untitledBoard;
+  const boardAt = (c: WorldCard) => world.boards.findIndex((b) => b.id === c.boardId);
+  // D7: boards in their order, within a board by title (code-point order), then id.
+  const d7 = (a: WorldCard, b: WorldCard) => boardAt(a) - boardAt(b) || byCodePoint(cardTitle(a), cardTitle(b)) || byCodePoint(a.id, b.id);
+  const section = (c: WorldCard, lines: string[] = []) => {
+    const text = textOf(c);
+    return [`## ${cardTitle(c)} (${T.board}: ${boardName(c)}; ${STATE_SAID[c.state]})`, ...(text ? [text] : []), ...lines].join('\n');
+  };
+
+  const { out, in: into } = connectionsOf(world, cardId);
+  const liveOut = out.filter((o) => o.card && o.card.id !== cardId && isLive(world, o.card)).sort((a, b) => d7(a.card, b.card));
+  const liveIn = into.filter((i) => i.card && i.card.id !== cardId && isLive(world, i.card)).sort((a, b) => d7(a.card, b.card));
+  const lines = [
+    ...liveOut.map((o) => lineSentence(cardTitle(card), o.label, cardTitle(o.card), o.card.state)),
+    ...liveIn.map((i) => lineSentence(cardTitle(i.card), i.label, cardTitle(card), card.state)),
+  ];
+  const neighbours = [...new Map([...liveOut, ...liveIn].map((x) => [x.card.id, x.card])).values()].sort(d7);
+
+  const rules = buildWorldRules(world, new Set([cardId, ...neighbours.map((c) => c.id)]));
+  const ask = noHeadings(question.trim());
+  const volatile = [
+    `# ${A.card}`,
+    section(card, lines),
+    ...(neighbours.length ? [`# ${A.neighbours}`, ...neighbours.map((c) => section(c))] : []),
+    `# ${A.question}\n${ask}`,
+  ].join('\n\n');
+  return {
+    instructions: A.instructions,
+    stable: rules ? [rules.block] : [],
+    volatile,
+    sent: {
+      card: cardTitle(card),
+      neighbours: neighbours.map(cardTitle),
+      settled: rules ? rules.rules.map((r) => r.title) : [],
+      leftOut: rules ? rules.leftOut.length : 0,
+    },
+  };
+}
+
+const count = (n: number, one: string, many: string): string => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+
+/** `Sent with a question: this card, 4 cards one line away and 23 settled cards.`, and the settled cards that did not fit. */
+export function sentSummary(sent: CardAskRequest['sent']): string {
+  const near = sent.neighbours.length ? `${count(sent.neighbours.length, 'card', 'cards')} one line away` : 'no cards one line away';
+  const settled = sent.settled.length ? count(sent.settled.length, 'settled card', 'settled cards') : 'no settled cards';
+  const left = sent.leftOut
+    ? ` ${count(sent.leftOut, 'settled card does', 'settled cards do')} not fit and ${sent.leftOut === 1 ? 'is' : 'are'} not sent.`
+    : '';
+  return `Sent with a question: this card, ${near} and ${settled}.${left}`;
+}
+
+const TITLE_MAX = 200;
+
+/** The card Keep as a card makes: `Claude on “Devourers”: What does this contradict?` (at most 200 characters), the answer whole. */
+export function keptCard(question: string, cardTitle: string, answer: string): { title: string; body: string } {
+  const full = [...`Claude on “${oneLine(cardTitle) || T.untitledCard}”: ${oneLine(question)}`];
+  const title = full.length <= TITLE_MAX ? full.join('') : `${full.slice(0, TITLE_MAX - 1).join('').trimEnd()}…`;
+  return { title, body: answer };
+}

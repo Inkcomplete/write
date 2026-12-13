@@ -77,8 +77,11 @@ const ASK_NOTES_NONE = 'This scene has no open notes.';
 const BOOK_PROBE = '\u0000book';
 const UNHELD = new Probe();
 
-/** The shared probe of the scene (or the book), and whether a request may go now; re-renders as that changes. */
-function useMayAsk(projectId: string, sceneId: string | null): { probe: Probe; mayAsk: boolean; status: AssistantStatus } {
+/**
+ * The shared probe of the scene (or the book, or `sceneId` any other key that cannot be a scene's
+ * id), and whether a request may go now; re-renders as that changes.
+ */
+export function useMayAsk(projectId: string, sceneId: string | null): { probe: Probe; mayAsk: boolean; status: AssistantStatus } {
   const status = useAssistantStatus();
   const key = sceneId ?? BOOK_PROBE;
   const [held, setHeld] = useState<Probe | null>(null);

@@ -104,3 +104,54 @@ test('the world’s rules go with a notes request only when switched on, and onl
   await expect(page.getByRole('heading', { level: 2, name: 'Rule the World world building' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Card' }).getByRole('textbox', { name: 'Title' })).toHaveValue('Devourers');
 });
+
+test('asking Claude about a card sends the card and its neighbour, never a card two lines away, and Keep as a card links the answer', async ({ page, claude }) => {
+  const FAR = 'c00000000003';
+  await claude.install(page.context());
+  await seedWorld(
+    page,
+    'Salt Road',
+    worldFiles(
+      [{ id: MAGIC, name: 'Magic' }],
+      [
+        { id: DEVOURERS, title: 'Devourers', board: MAGIC, x: 40, y: 40, body: 'They eat salt.', state: 'settled', to: [{ id: EMPTINESS, label: 'feeds' }] },
+        { id: EMPTINESS, title: 'The Emptiness', board: MAGIC, x: 400, y: 400, body: 'Where hunger ends.', to: [FAR] },
+        { id: FAR, title: 'Far Shore', board: MAGIC, x: 800, y: 800, body: 'TWO LINES AWAY' },
+      ],
+    ),
+  );
+  await saveKey(page);
+  const ask = page.getByRole('radiogroup', { name: 'Questions about your world' });
+  await expect(ask.getByLabel('Off')).toBeChecked();
+  await ask.getByLabel('On').click();
+  await expect(ask.getByLabel('On')).toBeChecked();
+  await page.getByRole('link', { name: 'Back to the book' }).click();
+  await openWorld(page);
+  await showOutline(page);
+  const outline = page.getByRole('region', { name: 'Outline' });
+  await outline.getByRole('button', { name: /^Devourers/ }).click();
+  const panel = page.getByRole('region', { name: 'Card' });
+  claude.streamText = 'Nothing yet: salt and hunger agree.';
+  await panel.getByRole('region', { name: 'Ask Claude' }).getByRole('button', { name: 'What does this contradict?' }).click();
+  await expect(panel.getByRole('region', { name: 'Claude’s answer' })).toContainText('Nothing yet: salt and hunger agree.');
+  expect(claude.of('stream')).toHaveLength(1);
+  const sent = JSON.stringify(claude.of('stream')[0]!.body);
+  expect(claude.of('stream')[0]!.key).toBe(TEST_KEY);
+  expect(sent).toContain('## Devourers (board: Magic; settled)');
+  expect(sent).toContain('They eat salt.');
+  expect(sent).toContain('## The Emptiness (board: Magic; an idea, not settled)');
+  expect(sent).toContain('Where hunger ends.');
+  expect(sent).not.toContain('Far Shore');
+  expect(sent).not.toContain('TWO LINES AWAY');
+
+  await panel.getByRole('button', { name: 'Keep as a card' }).click();
+  await expect(panel.getByText('Kept as a card, linked to “Devourers”.')).toBeVisible();
+  const kept = outline.getByRole('button', { name: /^Claude on “Devourers”: What does this contradict\?/ });
+  await expect(kept).toBeVisible();
+  await kept.click();
+  await expect(panel.getByRole('textbox', { name: 'Title' })).toHaveValue('Claude on “Devourers”: What does this contradict?');
+  await expect(panel.getByRole('list', { name: 'Connections' })).toContainText('about → Devourers');
+  // The Board draws the line too.
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Board' }).click();
+  await expect(page.locator('[data-line-label]').filter({ hasText: /^about$/ })).toHaveCount(1);
+});

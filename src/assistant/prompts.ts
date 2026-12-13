@@ -180,3 +180,19 @@ export function instructionsFor(book: 'novel' | 'screenplay', kind: PromptKind, 
   if (options?.world && kind !== 'fix') return (book === 'screenplay' ? SCREENPLAY_WORLD : NOVEL_WORLD)[kind];
   return (book === 'screenplay' ? SCREENPLAY_INSTRUCTIONS : NOVEL_INSTRUCTIONS)[kind];
 }
+
+/** Ask Claude on a card (Rule the World): its own instructions and the headings of its request (src/assistant/worldAsk.ts). */
+export const WORLD_ASK_TEXT = {
+  instructions: [
+    'You answer a writer’s question about one card of their world-building notes for a work of fiction.',
+    'The card, the cards linked to it and the world’s settled rules are given. A card marked as an idea or an open question is not settled: never treat it as a rule, and say so when your answer leans on one.',
+    'Answer what was asked, plainly and briefly, in the same spelling variety (British or American) as the cards. Say so when the cards do not settle the question.',
+    'Reply in plain text: no Markdown headings, tables or bold.',
+  ].join('\n'),
+  card: 'The card the writer is asking about',
+  neighbours: 'The cards one line away',
+  question: 'The writer’s question',
+  settled: 'settled',
+  idea: 'an idea, not settled',
+  openQuestion: 'an open question, not settled',
+} as const;

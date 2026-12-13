@@ -33,12 +33,12 @@ export interface WorldRules {
 }
 
 /** Code-point order: the same on every device. */
-const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+export const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** One line: line breaks become single spaces, so a title cannot pass for a heading of its own. */
-const oneLine = (text: string): string => text.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' ').trim();
+export const oneLine = (text: string): string => text.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' ').trim();
 
-const cardTitle = (c: Pick<WorldCard, 'title'>): string => oneLine(c.title) || T.untitledCard;
+export const cardTitle = (c: Pick<WorldCard, 'title'>): string => oneLine(c.title) || T.untitledCard;
 
 /**
  * A line as a plain sentence: "Devourers feeds The Emptiness (an idea, not settled)." A sentence
@@ -54,12 +54,13 @@ export function lineSentence(from: string, label: string, to: string, toState: C
 /**
  * The world's rules, or null when no Settled card is on a live board. D7: boards in their order,
  * within a board by title (code-point order, then id), each card whole or not at all; one that does
- * not fit is skipped and the next tried. Numbers count the cards sent.
+ * not fit is skipped and the next tried. Numbers count the cards sent. `except`: cards given
+ * elsewhere in the request (a card question gives the card and its neighbours whole), left out here.
  */
-export function buildWorldRules(world: World): WorldRules | null {
+export function buildWorldRules(world: World, except: ReadonlySet<string> = new Set()): WorldRules | null {
   const settled: { card: WorldCard; board: string }[] = [];
   for (const b of world.boards) {
-    const on = [...world.cards.values()].filter((c) => c.boardId === b.id && c.state === 'settled' && isLive(world, c));
+    const on = [...world.cards.values()].filter((c) => c.boardId === b.id && c.state === 'settled' && isLive(world, c) && !except.has(c.id));
     on.sort((x, y) => byCodePoint(cardTitle(x), cardTitle(y)) || byCodePoint(x.id, y.id));
     for (const card of on) settled.push({ card, board: oneLine(b.name) || T.untitledBoard });
   }

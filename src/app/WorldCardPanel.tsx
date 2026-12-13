@@ -10,6 +10,7 @@ import { flushPendingSave, useCardDraft } from './autosave';
 import { useWorld } from './useWorld';
 import { useProject } from './useProject';
 import { bookHref } from './router';
+import WorldAsk from './WorldAsk';
 import { LinkDialog, MoveAreaDialog, MoveBoardDialog, SendDialog } from './WorldDialogs';
 import { STATE_LABELS, cardName } from './worldWords';
 import { WorldUiContext, checked, flipLine, linkCards, moveCardsToArea, moveCardsToBoard, relabelLine, removeLine, trashCards, withUndo } from './worldUi';
@@ -145,6 +146,7 @@ export default function WorldCardPanel({
             </p>
           )}
           <Connections world={world} card={card} />
+          <WorldAsk key={cardId} projectId={projectId} cardId={cardId} />
           <div className="world-panel-actions">
             <button type="button" data-panel-action="link" onClick={() => setDialog('link')}>
               Link to…

@@ -8,9 +8,9 @@ import { useWorld } from './useWorld';
 import { cardName, cardsSaid, STATE_LABELS } from './worldWords';
 import { createUndoStack, type UndoResult, type UndoStack } from './worldUndo';
 import { newId } from '../project/ids';
-import { CARD_W, areaOf, freeSpot } from '../world/layout';
-import { cardsOn, type World, type WorldArea, type WorldBoard } from '../world/model';
-import type { CardState, Rect } from '../world/types';
+import { CARD_W, GRID, areaOf, cardMiddle, freeSpot } from '../world/layout';
+import { buildWorld, cardsOn, type World, type WorldArea, type WorldBoard } from '../world/model';
+import type { CardState, CardWidth, Rect } from '../world/types';
 import type { MergeUndo, ProjectStore } from '../store/projectStore';
 
 export interface WorldUi {
@@ -388,4 +388,83 @@ export async function flipLine(ui: WorldUi, world: World, from: string, to: stri
   if (seen.result === 'taken') ui.say(`There is already a line from ${quoted(world, to)} to ${quoted(world, from)}.`);
   else if (seen.result === 'flipped') ui.say(`The line now runs from ${quoted(world, to)} to ${quoted(world, from)}.`);
   return seen.result;
+}
+
+// ---- Keep as a card (Task 10): one undo step ---------------------------------------------------
+
+/** The label of the line from a kept answer to the card it is about. */
+export const KEPT_LABEL = 'about';
+
+/**
+ * Where a kept answer goes: 60 px to the right of the card it is about, level with it, moved down
+ * GRID.dy at a time while another live card's middle is within 140 px of its own.
+ */
+function keptSpot(world: World, about: { id: string; boardId: string | null; x: number; y: number; width: CardWidth }): { x: number; y: number } {
+  const x = about.x + CARD_W[about.width] + 60;
+  let y = about.y;
+  const others = about.boardId ? cardsOn(world, about.boardId).map(cardMiddle) : [];
+  const near = (spot: { x: number; y: number }) => others.some((m) => Math.hypot(m.x - spot.x, m.y - spot.y) <= 140);
+  for (let i = 0; i <= others.length && near(cardMiddle({ x, y, width: 'm' })); i++) y += GRID.dy;
+  return { x, y };
+}
+
+/**
+ * Keep as a card: a new Idea card with Claude's answer on the board of the card it is about, and a
+ * line from it to that card labelled `about`; the card asked about is never changed. Undoing it
+ * moves the new card to the trash, only while it is as the step left it (title, text, board, place,
+ * state, and its line); redoing brings it back. Resolves the new card's id and whether the line is
+ * there, or null when nothing was made.
+ */
+export function keepAsCard(ui: WorldUi, world: World, aboutId: string, kept: { title: string; body: string }): Promise<{ id: string; linked: boolean } | null> {
+  const about = world.cards.get(aboutId);
+  if (!about?.boardId) return Promise.resolve(null);
+  const boardId = about.boardId;
+  const spot = keptSpot(world, about);
+  // What the step wrote, read back once written: its undo applies only while the card still has it.
+  let wrote: { title: string; body: string; x: number; y: number } | null = null;
+  const pending = act()
+    .act(async (s, p) => {
+      const id = await s.createCard(p, { boardId, title: kept.title, body: kept.body, x: spot.x, y: spot.y, state: 'idea' });
+      const linked = (await s.setLine(p, id, aboutId, { label: KEPT_LABEL })) === 'set';
+      const { meta, body } = await s.readCard(p, id);
+      const now = buildWorld(await s.worldFiles(p)).cards.get(id);
+      wrote = { title: meta.title, body, x: now?.x ?? spot.x, y: now?.y ?? spot.y };
+      return { id, linked };
+    })
+    .then((made) => {
+      if (!made) return null;
+      const { id } = made;
+      const unchanged = async (s: ProjectStore, p: string, bin: 'no' | 'trash'): Promise<boolean> => {
+        if (!wrote) return false;
+        const { meta, body } = await s.readCard(p, id);
+        const card = buildWorld(await s.worldFiles(p)).cards.get(id);
+        if (!card || meta.title !== wrote.title || body !== wrote.body) return false;
+        if (card.boardId !== boardId || card.x !== wrote.x || card.y !== wrote.y || card.state !== 'idea' || card.bin !== bin) return false;
+        // The line: still there with its label ('same' writes nothing), or its other end deleted for good.
+        if (!made.linked) return true;
+        const line = await s.setLine(p, id, aboutId, { label: KEPT_LABEL, was: KEPT_LABEL });
+        return line === 'same' || line === 'no-card';
+      };
+      ui.undo.push({
+        undo: async () =>
+          applied(
+            await act().act(async (s, p) => {
+              if (!(await unchanged(s, p, 'no'))) return false;
+              await s.trashCards(p, [id]);
+              return true;
+            }),
+          ),
+        redo: async () =>
+          applied(
+            await act().act(async (s, p) => {
+              if (!(await unchanged(s, p, 'trash'))) return false;
+              await s.restoreCard(p, id);
+              return true;
+            }),
+          ),
+      });
+      return made;
+    });
+  ui.undo.after(pending);
+  return pending;
 }
