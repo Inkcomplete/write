@@ -237,4 +237,17 @@ describe('Markdown export, then import, gives the stored body back', () => {
     expect(exported).toContain('<s>"b"</s>');
     expect(body(exported)).toBe(stored);
   });
+
+  it('an item of separators and spaces, and one of a no-break space, come back as they were (final review M1)', () => {
+    for (const stored of ['<!-- list -->\n\n- a\n\n- \u2028 \u2029\n\n- c', '<!-- list -->\n\n- a\u00a0b\n\n- \u00a0']) {
+      expect(docToMd(mdToDoc(stored))).toBe(stored);
+      expect(body(guardBody(stored))).toBe(stored);
+    }
+  });
+
+  it('a one-item list whose item is empty comes back as the paragraph "-", not "- &nbsp;" (final review M1)', () => {
+    expect(guardBody('x\n\n<!-- list -->\n\n-')).toBe('x\n\n- &nbsp;');
+    expect(body(guardBody('x\n\n<!-- list -->\n\n-'))).toBe('x\n\n-');
+    expect(body(guardBody('x\n\n<!-- list -->\n\n1.'))).toBe('x\n\n1.');
+  });
 });

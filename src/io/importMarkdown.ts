@@ -92,6 +92,13 @@ class ItemReader {
 }
 
 /**
+ * The Markdown export writes an empty item as `&nbsp;`, and one of only white space (separators,
+ * spaces, a no-break space) with `&nbsp;` before it: that item's text, as the export found it. Null
+ * for any other item text.
+ */
+const emptyItemText = (text: string) => (/^&nbsp;\s*$/u.test(text) ? text.slice('&nbsp;'.length) : null);
+
+/**
  * Lines (the first an item line) as list items. A line that is not an item goes on the text of the
  * item before it, as a Markdown reader reads it.
  */
@@ -105,10 +112,7 @@ function listOf(lines: readonly string[]): Item[] {
       last.md = trimSpaces(`${last.md} ${trimSpaces(line)}`);
       continue;
     }
-    const text = trimSpaces(it.text);
-    // The Markdown export writes an empty item as `&nbsp;`, and one of only white space with `&nbsp;` before it.
-    const md = /^&nbsp;[^\S \t]*$/u.test(text) ? text.slice('&nbsp;'.length) : text;
-    items.push({ level: it.level, ordered: it.ordered, md });
+    items.push({ level: it.level, ordered: it.ordered, md: emptyItemText(it.text) ?? trimSpaces(it.text) });
   }
   return items.map((it) => ({ ...it, md: inlineMd(it.md) }));
 }
@@ -145,7 +149,16 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
   /** After an end marker that closed a list: the next run of lines may be a list of one item. */
   let afterEnd = false;
   const paragraph = (from: string[]) => {
-    if (from.length) blocks.push({ kind: 'p', text: inlineMd(from.map(trimSpaces).join(' ')) });
+    if (!from.length) return;
+    // A list of one empty item, as the Markdown export writes it (`- &nbsp;`), is the paragraph of its marker, as a list of one item is.
+    const lone = lists && from.length === 1 ? ITEM.exec(from[0]!) : null;
+    const empty = lone?.[4] === undefined ? null : emptyItemText(lone[4]);
+    let text = from.map(trimSpaces).join(' ');
+    if (lone && empty !== null) {
+      const marker = trimSpaces(lone[0].slice(0, lone[0].length - lone[4]!.length));
+      text = trimSpaces(empty) ? `${marker} ${empty}` : marker;
+    }
+    blocks.push({ kind: 'p', text: inlineMd(text) });
   };
   const endParagraph = () => {
     if (!lines.length) return;
