@@ -341,14 +341,21 @@ function LabelInput({ initial, onDone }: { initial: string; onDone(label: string
   const [value, setValue] = useState(initial);
   const input = useRef<HTMLInputElement>(null);
   const done = useRef(false);
+  const latest = useRef({ value, onDone });
+  latest.current = { value, onDone };
   const finish = (label: string | null, back: boolean) => {
     if (done.current) return;
     done.current = true;
-    onDone(label, back);
+    latest.current.onDone(label, back);
   };
   useEffect(() => {
+    done.current = false;
     input.current?.focus({ preventScroll: true });
     input.current?.select();
+    // Gone before Enter or leaving it (its line left the board): what was typed is saved.
+    return () => {
+      if (!done.current && latest.current.value !== initial) finish(latest.current.value, false);
+    };
   }, []);
   return (
     <input

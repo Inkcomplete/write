@@ -213,4 +213,23 @@ describe('lines on the Board', () => {
     expect(await screen.findByText('Nothing to undo.')).toBeVisible();
   });
 
+
+  it('a label half typed is saved when its field goes because the line left the board', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    const multiverse = await store.createBoard(pid, 'Multiverse');
+    await store.setLine(pid, a, b, {});
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(1));
+    tap(viewport(), 410, 142);
+    tap(viewport(), 410, 142);
+    const field = await screen.findByRole('textbox', { name: 'Label of the line' });
+    await waitFor(() => expect(field).toHaveFocus());
+    await userEvent.type(field, 'fee');
+    // Another device moves The Emptiness to another board: the line becomes a tag, the field goes.
+    await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: b, boardId: multiverse }]));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label of the line' })).toBeNull());
+    await waitFor(async () => expect(await lines()).toEqual([{ from: a, to: b, label: 'fee' }]));
+  });
+
 });
