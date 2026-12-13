@@ -366,5 +366,8 @@ describe('how a line runs', () => {
     // Not snapped back to the middle of its line either.
     expect(at(`${a}>${b}`).x).not.toBe(620);
     fireEvent.pointerUp(viewport(), { pointerId: 1, clientX: 1020, clientY: 420, isPrimary: true });
+    // The move is written before the test ends: its undo step would otherwise arrive after the page is gone.
+    await waitFor(async () => expect(buildWorld(await store.worldFiles(pid)).cards.get(b)?.x).not.toBe(900));
+    await new Promise((r) => setTimeout(r, 0));
   });
 });
