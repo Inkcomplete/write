@@ -189,6 +189,24 @@ describe('the Board', () => {
     expect(await screen.findByText('Nothing to redo.')).toBeVisible();
   });
 
+  it('a Markdown picture with a remote address stays typed text: no image on the board or in the card editor, no request', async () => {
+    const remote = '![map](https://example.invalid/map.png)';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await card('Map', 100, 100, { body: remote });
+    await openBoard();
+    const el = await cardButton(/^Map\./);
+    expect(el).toHaveTextContent('map');
+    el.focus();
+    await userEvent.keyboard('{Enter}');
+    const panel = await screen.findByRole('region', { name: 'Card' });
+    const text = await within(panel).findByRole('textbox', { name: 'Card text' });
+    await waitFor(() => expect(text).toHaveTextContent(remote));
+    for (const part of [screen.getByRole('region', { name: 'Board Magic' }), panel]) expect(part.querySelectorAll('img, picture, source, [data-picture]')).toHaveLength(0);
+    expect(document.body.innerHTML).not.toContain('example.invalid/map.png"');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
   it('Enter opens the panel and Escape returns focus to the card', async () => {
     await card('Devourers', 100, 100);
     await card('The Emptiness', 500, 100);
