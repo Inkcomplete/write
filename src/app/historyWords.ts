@@ -26,6 +26,7 @@ export const REASON_TEXT: Record<KeepReason, string> = {
   assistant: 'Before Claude’s change',
   restore: 'Before you restored an older version',
   replace: 'Before find and replace',
+  picture: 'Before you replaced a picture',
   import: 'Before changes arrived from another device',
 };
 

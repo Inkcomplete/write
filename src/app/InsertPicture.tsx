@@ -1,7 +1,8 @@
 // Pictures in a scene, a note page or a story bible entry, from the writer's side (step 7, plan
 // Task 5; preflight F10, F18, F19, F23, F29): `Insert picture` in the text's own line, its dialog
 // (a new file, or a picture already in the book), image files pasted or dropped into the text, and
-// the bar of a selected picture (Edit description, Remove from this scene, Move to trash).
+// the bar of a selected picture (Edit description, Replace picture…, Remove from this scene, Move to
+// trash).
 //
 // A new picture's bytes are stored before its line is written (constraint 1): the store first,
 // then the editor. The line's description belongs to this use; the book's list keeps its own
@@ -22,7 +23,10 @@ import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES, type I
 import { parsePictureLine, pictureText, writePictureLine } from '../project/pictures';
 import { cardIdOf, parsePath, type PictureExt } from '../project/paths';
 import { BookPicturesFullError } from '../store/projectStore';
-import { pictureAt, type PictureAt, type PictureOptions } from '../editor/pictureNode';
+import { pictureAt, positionOf, type PictureAt, type PictureOptions } from '../editor/pictureNode';
+import { trackPictureEditor } from './openPictureEditors';
+import { sayAboutPicture, usePictureSaid } from './pictureSaid';
+import { NOT_REPLACED, replacedSentence, replacePictureInOpenBook, replaceQuestion, replacing as replaceRunning, useReplacing } from './replacePicture';
 import type { PictureAttrs } from '../editor/markdown';
 import type { Picture } from '../project/types';
 
@@ -42,6 +46,9 @@ export const NOT_TRASHED = 'Could not move this picture to the trash.';
 /** Edit description saved for a picture taken out of the text while the dialog was open (4+5 M4). */
 export const NOT_CHANGED = 'This picture is no longer in the text, so nothing was changed.';
 export const PICTURE_HELP = 'Read aloud by screen readers and shown if the picture cannot load.';
+
+/** The files a picture can be made from (the browser's own chooser): Insert picture, Add pictures and Replace picture…. */
+export const PICTURE_FILES = 'image/*,.heic,.heif,.avif';
 
 /** `1 place`, `3 places`. */
 export const places = (n: number) => `${n} ${n === 1 ? 'place' : 'places'}`;
@@ -76,7 +83,8 @@ export interface PictureHost {
 type Open =
   | { kind: 'insert'; file: File | null; at: number | null }
   | { kind: 'edit'; at: PictureAt; attrs: PictureAttrs }
-  | { kind: 'trash'; id: string; uses: number };
+  | { kind: 'trash'; id: string; uses: number }
+  | { kind: 'replace'; at: PictureAt; file: IntakeResult; uses: number };
 
 /** Text typed and not saved yet, by file path, for `pictureUses`: it counts instead of the stored text. */
 export function typedText(projectId: string): (path: string) => { title: string; body: string } | null {
@@ -99,6 +107,12 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
   const [open, setOpen] = useState<Open | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  // Replace picture…: the chooser, the use of the picture it was opened on, and the editor as it is now.
+  const replaceInput = useRef<HTMLInputElement>(null);
+  const replacing = useRef<PictureAt | null>(null);
+  const current = useRef<Editor | null>(null);
+  current.current = editor;
+  useEffect(() => (editor ? trackPictureEditor(editor) : undefined), [editor]);
   const [editorOptions] = useState<Partial<PictureOptions>>(() => ({
     source: pictureSource(projectId),
     onFile: (file, at) => setOpen({ kind: 'insert', file, at }),
@@ -107,6 +121,65 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
     setOpen(null);
     if (editor && !editor.isDestroyed) editor.commands.focus();
   }, [editor]);
+
+  /**
+   * Selects use `at` of a picture again, with the focus in the text: once the text shown afresh
+   * holds it (a few frames at most), else the focus alone goes back to the text.
+   */
+  const reselect = useCallback((at: PictureAt) => {
+    let tries = 0;
+    const go = () => {
+      const ed = current.current;
+      if (!ed || ed.isDestroyed) return;
+      const pos = positionOf(ed.state.doc, at);
+      if (pos !== null) ed.chain().focus().setNodeSelection(pos).run();
+      else if (tries++ < 30) requestAnimationFrame(go);
+      else ed.commands.focus();
+    };
+    go();
+  }, []);
+
+  /** The chosen file is made ready as Insert picture does (a cover as a cover), then asked about if the picture is used elsewhere too. */
+  const takeReplacement = async (f: File) => {
+    const at = replacing.current;
+    if (!at || replaceRunning()) return;
+    setProblem(null);
+    sayAboutPicture('');
+    const store = getStore();
+    let file: IntakeResult;
+    try {
+      const cover = await store.loadManifest(projectId).then((m) => m.cover === at.id, () => false);
+      file = await intake(f, cover ? 'cover' : 'scene');
+    } catch (e) {
+      setProblem(e instanceof PictureError ? e.message : PICTURE_ERROR_SENTENCES['not-a-picture']);
+      reselect(at);
+      return;
+    }
+    let uses: unknown[];
+    try {
+      uses = await store.pictureUses(projectId, at.id, typedText(projectId));
+    } catch (e) {
+      // Not knowing where it is used, the question could not be asked: nothing is replaced.
+      console.error(e);
+      setProblem(NOT_REPLACED);
+      reselect(at);
+      return;
+    }
+    if (uses.length > 1) setOpen({ kind: 'replace', at, file, uses: uses.length });
+    else void replace(at, file);
+  };
+
+  const replace = async (at: PictureAt, file: IntakeResult) => {
+    const done = await replacePictureInOpenBook(projectId, at.id, file);
+    if (done.status === 'busy') return;
+    if (done.status === 'done') {
+      sayAboutPicture(replacedSentence(done.places), done.picture.id);
+      reselect({ id: done.picture.id, nth: at.nth });
+    } else {
+      setProblem(done.status === 'refused' ? done.sentence : NOT_REPLACED);
+      reselect(at);
+    }
+  };
 
   const askTrash = async (id: string, ext: PictureExt) => {
     void ext;
@@ -127,6 +200,21 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
     ),
     ui: (
       <>
+        {/* The chooser of Replace picture…: the same files as Insert picture. Opened from the bar. */}
+        <input
+          ref={replaceInput}
+          className="file-input"
+          type="file"
+          accept={PICTURE_FILES}
+          tabIndex={-1}
+          aria-hidden="true"
+          data-replace-picture=""
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void takeReplacement(f);
+          }}
+        />
         {editor && (
           <SelectedPictureBar
             projectId={projectId}
@@ -140,6 +228,27 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
               if (at) setOpen({ kind: 'edit', at, attrs });
             }}
             onTrash={(attrs) => void askTrash(attrs.id, attrs.ext)}
+            onReplace={(pos) => {
+              const at = pictureAt(editor.state.doc, pos);
+              if (!at || replaceRunning()) return;
+              setProblem(null);
+              replacing.current = at;
+              replaceInput.current?.click();
+            }}
+          />
+        )}
+        {open?.kind === 'replace' && (
+          <ConfirmDialog
+            text={replaceQuestion(open.uses)}
+            confirmLabel="Replace"
+            onCancel={() => {
+              setOpen(null);
+              reselect(open.at);
+            }}
+            onConfirm={() => {
+              setOpen(null);
+              void replace(open.at, open.file);
+            }}
           />
         )}
         {open?.kind === 'insert' && editor && (
@@ -206,6 +315,7 @@ function SelectedPictureBar({
   problem,
   onEdit,
   onTrash,
+  onReplace,
 }: {
   projectId: string;
   editor: Editor;
@@ -213,9 +323,16 @@ function SelectedPictureBar({
   problem: string | null;
   onEdit(pos: number, attrs: PictureAttrs): void;
   onTrash(attrs: PictureAttrs): void;
+  onReplace(pos: number): void;
 }) {
   const [picked, setPicked] = useState(() => selectedPicture(editor));
   const [top, setTop] = useState<number | null>(null);
+  const busy = useReplacing();
+  // What Replace picture… said about this picture: put in the polite line once it is on the page,
+  // so it is read out (a live region that arrives with its words may be read by no one).
+  const sayNow = usePictureSaid(picked?.attrs.id ?? null);
+  const [said, setSaid] = useState('');
+  useEffect(() => setSaid(sayNow), [sayNow]);
   const wrap = editor.view.dom.closest('.scene-text') as HTMLElement | null;
   const bar = useRef<HTMLDivElement>(null);
   // Move to trash is offered where it can work: a picture in the book's list (here or not yet) or
@@ -279,6 +396,11 @@ function SelectedPictureBar({
           <button type="button" onMouseDown={keep} onClick={() => onEdit(picked.pos, picked.attrs)}>
             Edit description
           </button>
+          {canTrash && (
+            <button type="button" onMouseDown={keep} disabled={busy} onClick={() => onReplace(picked.pos)}>
+              Replace picture…
+            </button>
+          )}
           <button
             type="button"
             onMouseDown={keep}
@@ -294,6 +416,11 @@ function SelectedPictureBar({
             </button>
           )}
         </>
+      )}
+      {picked && (
+        <p role="status" className="muted picture-said">
+          {said}
+        </p>
       )}
       {problem && (
         <p role="alert" className="error">
@@ -464,7 +591,7 @@ function InsertPictureDialog({
           id={inputId}
           className="file-input"
           type="file"
-          accept="image/*,.heic,.heif,.avif"
+          accept={PICTURE_FILES}
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = '';

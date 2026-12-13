@@ -67,8 +67,8 @@ export function pictureSource(projectId: string): PictureSource {
       } catch (e) {
         if (!(e instanceof NotFoundError)) throw e;
       }
-      const listed = (await store.listPictures(projectId)).some(({ picture }) => picture.id === id);
-      return { kind: listed ? 'away' : 'not-in-book' };
+      const where = await store.pictureWhereabouts(projectId, id, ext);
+      return { kind: where === 'listed' ? 'away' : where === 'in-trash' ? 'in-trash' : 'not-in-book' };
     },
     problem(id: string, ext: PictureExt): string | null {
       const path = picturePath(id, ext);

@@ -1,7 +1,8 @@
 // The Pictures page (step 7, plan Task 6; preflight F10, F18, F19, F34): every picture of the book in
 // the Write view's main pane, at #/p/<id>/pictures, with the binder beside it. Each picture has a
-// menu: Use as cover, Edit description (the list's own, never a scene's line, F18), Where it is used,
-// Download, Move to trash (D7: says where it is used first).
+// menu: Use as cover, Edit description (the list's own, never a scene's line, F18), Replace picture…
+// (2026-12-13: a new file everywhere the picture is used), Where it is used, Download, Move to trash
+// (D7: says where it is used first).
 //
 // The list can change under the page (a sync mends it, keeps both, brings pictures): the page reads
 // it again when the book's pictures change, never on a mere change of the save status (review I1).
@@ -18,8 +19,9 @@ import { useMenu, useDismissOutside } from './useMenu';
 import { useProject } from './useProject';
 import { onPicturesChange, picturesChanged } from './pictureSource';
 import { bookPictures, needsDescription, thumbnail, type BookPicture } from './pictureThumbs';
-import { NOT_TRASHED, PICTURE_HELP, places, typedText } from './InsertPicture';
-import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES } from '../project/imageIntake';
+import { NOT_TRASHED, PICTURE_FILES, PICTURE_HELP, places, typedText } from './InsertPicture';
+import { NOT_REPLACED, replacedSentence, replacePictureInOpenBook, replaceQuestion, replacing as replaceRunning, useReplacing } from './replacePicture';
+import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES, type IntakeResult } from '../project/imageIntake';
 import { cardIdOf, parsePath } from '../project/paths';
 import { requestSync } from '../sync/syncScheduler';
 import { BookPicturesFullError, type PictureUse } from '../store/projectStore';
@@ -53,7 +55,8 @@ const nameOf = (p: BookPicture) => p.picture.description || NO_DESCRIPTION_NAME;
 type Dialog =
   | { kind: 'describe'; p: BookPicture }
   | { kind: 'uses'; p: BookPicture; uses: PictureUse[] }
-  | { kind: 'trash'; p: BookPicture; uses: number };
+  | { kind: 'trash'; p: BookPicture; uses: number }
+  | { kind: 'replace'; p: BookPicture; file: IntakeResult; uses: number };
 
 export default function PicturesPanel({ projectId }: { projectId: string }) {
   const titleId = useId();
@@ -65,7 +68,12 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [said, setSaid] = useState('');
+  const [replaced, setReplaced] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
+  // Replace picture…: the file chooser, the picture it is for, and the picture to focus once listed.
+  const replaceInput = useRef<HTMLInputElement>(null);
+  const replacing = useRef<BookPicture | null>(null);
+  const focusOnceListed = useRef<string | null>(null);
   // The book's list in project.json changes with a pull or a mend: the page follows it.
   const manifest = useProject((s) => s.manifest);
 
@@ -96,6 +104,14 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismissOutside(menu, closeMenu);
   const backTo = (id: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-picture-actions="${id}"]`)?.focus());
+  // A replaced picture has a new id: its menu button is focused once the list shows it.
+  useEffect(() => {
+    const id = focusOnceListed.current;
+    if (id && list?.pictures.some((p) => p.picture.id === id)) {
+      focusOnceListed.current = null;
+      backTo(id);
+    }
+  }, [list]);
 
   /** Runs a change of the book's pictures; on failure says so. */
   const change = async (work: () => Promise<void>, failed = NOT_CHANGED) => {
@@ -140,6 +156,47 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
       }
       reload();
     }
+  };
+
+  /** Replace picture…: the chosen file is made ready as Add pictures does (a cover as a cover), then asked about if the picture is used. */
+  const takeReplacement = async (f: File) => {
+    const p = replacing.current;
+    if (!p || replaceRunning()) return;
+    setProblem(null);
+    setReplaced('');
+    let file: IntakeResult;
+    try {
+      file = await intake(f, list?.cover === p.picture.id ? 'cover' : 'scene');
+    } catch (e) {
+      setProblem(e instanceof PictureError ? e.message : PICTURE_ERROR_SENTENCES['not-a-picture']);
+      backTo(p.picture.id);
+      return;
+    }
+    let uses: unknown[];
+    try {
+      uses = await getStore().pictureUses(projectId, p.picture.id, typedText(projectId));
+    } catch (e) {
+      // Not knowing where it is used, the question could not be asked: nothing is replaced.
+      console.error(e);
+      setProblem(NOT_REPLACED);
+      backTo(p.picture.id);
+      return;
+    }
+    if (uses.length > 0) setDialog({ kind: 'replace', p, file, uses: uses.length });
+    else void replace(p, file);
+  };
+
+  const replace = async (p: BookPicture, file: IntakeResult) => {
+    const done = await replacePictureInOpenBook(projectId, p.picture.id, file);
+    if (done.status === 'busy') return;
+    if (done.status === 'done') {
+      setReplaced(replacedSentence(done.places));
+      focusOnceListed.current = done.picture.id;
+    } else {
+      setProblem(done.status === 'refused' ? done.sentence : NOT_REPLACED);
+      backTo(p.picture.id);
+    }
+    reload();
   };
 
   const useAsCover = (p: BookPicture) =>
@@ -189,7 +246,7 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
           className="file-input"
           type="file"
           multiple
-          accept="image/*,.heic,.heif,.avif"
+          accept={PICTURE_FILES}
           disabled={adding}
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
@@ -202,8 +259,26 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
         </label>
         <p className="muted help">{LOCATION_REMOVED}</p>
       </div>
+      {/* The chooser of Replace picture…: the same files as Add pictures, one at a time. Opened from the menu. */}
+      <input
+        ref={replaceInput}
+        className="file-input"
+        type="file"
+        accept={PICTURE_FILES}
+        tabIndex={-1}
+        aria-hidden="true"
+        data-replace-picture=""
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void takeReplacement(f);
+        }}
+      />
       <p role="status" className="sr-only">
         {adding ? 'Adding pictures…' : said}
+      </p>
+      <p role="status" className="muted pictures-replaced">
+        {replaced}
       </p>
       {problem && (
         <p role="alert" className="error">
@@ -231,6 +306,13 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
                 if (what === 'cover') void useAsCover(p).then(() => backTo(p.picture.id));
                 else if (what === 'no-cover') void change(() => getStore().setCover(projectId, null)).then(() => backTo(p.picture.id));
                 else if (what === 'describe') setDialog({ kind: 'describe', p });
+                else if (what === 'replace') {
+                  if (replaceRunning()) return;
+                  // Focus goes back to the menu button: there it is when the chooser closes, chosen or not.
+                  replacing.current = p;
+                  backTo(p.picture.id);
+                  replaceInput.current?.click();
+                }
                 else if (what === 'uses') void showUses(p);
                 else if (what === 'download') void save(p).then(() => backTo(p.picture.id));
                 else void askTrash(p);
@@ -263,6 +345,20 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
           }}
         />
       )}
+      {dialog?.kind === 'replace' && (
+        <ConfirmDialog
+          text={replaceQuestion(dialog.uses)}
+          confirmLabel="Replace"
+          onCancel={() => {
+            setDialog(null);
+            backTo(dialog.p.picture.id);
+          }}
+          onConfirm={() => {
+            setDialog(null);
+            void replace(dialog.p, dialog.file);
+          }}
+        />
+      )}
       {dialog?.kind === 'trash' && (
         <ConfirmDialog
           text={dialog.uses > 0 ? `This picture is used in ${places(dialog.uses)}. They will show an empty frame.` : 'Move this picture to the trash?'}
@@ -282,7 +378,7 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
   );
 }
 
-type Action = 'cover' | 'no-cover' | 'describe' | 'uses' | 'download' | 'trash';
+type Action = 'cover' | 'no-cover' | 'describe' | 'replace' | 'uses' | 'download' | 'trash';
 
 function PictureTile({
   p,
@@ -307,6 +403,7 @@ function PictureTile({
   const name = nameOf(p);
   const id = p.picture.id;
   const needs = needsDescription(p);
+  const busy = useReplacing();
   return (
     <li className="picture-tile" data-menu-root={id} {...rootProps}>
       <figure className={p.here ? 'picture-thumb' : 'picture-thumb missing'}>
@@ -351,6 +448,9 @@ function PictureTile({
           )}
           <button type="button" onClick={() => act('describe')}>
             Edit description
+          </button>
+          <button type="button" disabled={busy} onClick={() => act('replace')}>
+            Replace picture…
           </button>
           <button type="button" onClick={() => act('uses')}>
             Where it is used

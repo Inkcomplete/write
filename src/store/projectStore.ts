@@ -8,7 +8,7 @@ import { HistoryDb, type KeepReason, type TrashedRow, type Version } from '../hi
 import { raiseHistoryNotice } from '../history/notice';
 import { ASSISTANT_GAP_MS, MANIFEST_GAP_MS, shouldKeepWhileWriting } from '../history/policy';
 import { MAX_PICTURE_BYTES, PictureTooLargeError } from '../storage/types';
-import { pictureExtOfBytes, pictureSizeOfBytes, pictureText, usesPicture } from '../project/pictures';
+import { pictureExtOfBytes, pictureSizeOfBytes, pictureText, repointPictures, usesPicture, type PictureFile } from '../project/pictures';
 import {
   beatsOf,
   cellKey,
@@ -259,6 +259,14 @@ export class BookPicturesFullError extends Error {
   }
 }
 
+/** Replace picture…: History could not keep a text the replace would change, so nothing was changed. */
+export class HistoryNotKeptError extends Error {
+  constructor(path: string) {
+    super(`The text of ${path} could not be kept in History`);
+    this.name = 'HistoryNotKeptError';
+  }
+}
+
 /** A picture to add: its bytes as they are to be stored (JPEG or PNG, already scaled), with its size in pixels. */
 export interface NewPicture {
   bytes: Uint8Array;
@@ -320,6 +328,30 @@ function unlisted(row: PictureRow): Picture {
 type FolderNode = Extract<BinderNode, { type: 'folder' }>;
 
 /** The folder with `key` set, or taken out when `value` is undefined (an empty mark is not written). */
+/**
+ * A scene's, sketchpad's, entry's or card's file with its picture lines of `from` pointed at `to`
+ * (Replace picture…), under its card or front matter as it is, `updated` set; null when its body
+ * shows no such line. The body changes only in those lines' paths.
+ */
+function repointedFile(row: FileRow, from: PictureFile, to: PictureFile, updated: string): string | null {
+  const card = cardIdOf(row.path);
+  if (card !== null) {
+    const { meta, body } = parseCardFile(row.text);
+    const next = repointPictures(body, from, to);
+    return next.count ? serializeCardFile({ ...meta, id: card, updated }, next.text) : null;
+  }
+  const p = parsePath(row.path);
+  if (!p) return null;
+  if (p.area === 'bible') {
+    const { meta, body } = parseBibleFile(row.text);
+    const next = repointPictures(body, from, to);
+    return next.count ? serializeBibleFile({ ...meta, id: p.id, updated }, next.text) : null;
+  }
+  const { meta, body } = parseSceneFile(row.text);
+  const next = repointPictures(body, from, to);
+  return next.count ? serializeSceneFile({ ...meta, id: meta.id || p.id, updated }, next.text) : null;
+}
+
 function withField<K extends 'labels' | 'done' | 'labelNotes'>(f: FolderNode, key: K, value: FolderNode[K] | undefined): FolderNode {
   const next = { ...f };
   if (value === undefined) delete next[key];
@@ -3130,37 +3162,11 @@ export class ProjectStore {
    * line and trimmed. A full browser storage rejects with the database's own error.
    */
   async addPicture(projectId: string, file: NewPicture, description: string): Promise<Picture> {
-    // A copy taken at once: a caller that reuses its buffer cannot change what is checked, hashed
-    // and stored (review M5).
-    const { ext } = file;
-    const bytes = file.bytes.slice();
-    if (ext !== 'jpg' && ext !== 'png') throw new Error(`Not a stored picture format: ${String(ext)}`);
-    if (bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(`${PICTURE_FOLDER}/<new>.${ext}`, bytes.byteLength);
-    if (pictureExtOfBytes(bytes) !== ext) throw new Error(`The bytes are not a ${ext === 'jpg' ? 'JPEG' : 'PNG'} picture`);
-    const m = await this.loadManifest(projectId);
-    const listed = picturesOf(m);
-    const digest = await pictureDigest(bytes);
-    const pdb = this.pictureDb;
+    const { bytes, ext, digest } = await this.checkedPicture(file);
+    const listed = picturesOf(await this.loadManifest(projectId));
     const picture: Picture = { id: '', ext, description: pictureText(description), width: file.width, height: file.height, bytes: bytes.byteLength };
-    const path = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
-      const rows = await pdb.pictures.where('projectId').equals(projectId).toArray();
-      const here = new Set(rows.map((r) => r.path));
-      // The book's pictures: every picture file here, in images/ and in the trash (the zip carries
-      // both), and every listed one whose bytes are not here yet.
-      const inBook =
-        rows.reduce((sum, r) => sum + r.size, 0) +
-        listed.filter((p) => !here.has(picturePath(p.id, p.ext))).reduce((sum, p) => sum + p.bytes, 0);
-      if (inBook + bytes.byteLength > MAX_BOOK_PICTURE_BYTES) throw new BookPicturesFullError(rows.some((r) => isTrashPath(r.path)));
-      const taken = new Set([...listed.map((p) => p.id), ...rows.map((r) => r.path.replace(/^.*\/|\..*$/g, ''))]);
-      do picture.id = newId();
-      while (taken.has(picture.id));
-      const at = picturePath(picture.id, ext);
-      await pdb.pictureBytes.put({ projectId, path: at, bytes });
-      await pdb.pictures.put({ projectId, path: at, digest, size: bytes.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
-      return at;
-    }).catch((e: unknown) => {
-      throw (e as { inner?: unknown }).inner instanceof BookPicturesFullError ? (e as { inner: Error }).inner : e;
-    });
+    const { id, path } = await this.putNewPictureFile(projectId, bytes, ext, digest, listed);
+    picture.id = id;
     try {
       await this.updateManifest(projectId, (cur) => ({ ...cur, pictures: [...(Array.isArray(cur.pictures) ? cur.pictures : []), picture] }));
     } catch (e) {
@@ -3168,6 +3174,128 @@ export class ProjectStore {
       throw e;
     }
     return { ...picture };
+  }
+
+  /**
+   * A picture to store, checked as addPicture checks it: JPEG or PNG, bytes that are what the
+   * extension says, at most 4,000,000 bytes (PictureTooLargeError). The bytes are a copy taken at
+   * once: a caller that reuses its buffer cannot change what is checked, hashed and stored (review M5).
+   */
+  private async checkedPicture(file: NewPicture): Promise<{ bytes: Uint8Array; ext: PictureExt; digest: string }> {
+    const { ext } = file;
+    const bytes = file.bytes.slice();
+    if (ext !== 'jpg' && ext !== 'png') throw new Error(`Not a stored picture format: ${String(ext)}`);
+    if (bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(`${PICTURE_FOLDER}/<new>.${ext}`, bytes.byteLength);
+    if (pictureExtOfBytes(bytes) !== ext) throw new Error(`The bytes are not a ${ext === 'jpg' ? 'JPEG' : 'PNG'} picture`);
+    return { bytes, ext, digest: await pictureDigest(bytes) };
+  }
+
+  /**
+   * Stores checked bytes as a new picture file under a new id no picture of the book has (listed,
+   * here or in the trash), in one transaction of the picture database. BookPicturesFullError when
+   * the book's pictures would pass 150 MB: every picture file here, in images/ and in the trash
+   * (the zip carries both), and every listed one whose bytes are not here yet.
+   */
+  private async putNewPictureFile(projectId: string, bytes: Uint8Array, ext: PictureExt, digest: string, listed: Picture[]): Promise<{ id: string; path: string }> {
+    const pdb = this.pictureDb;
+    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+      const rows = await pdb.pictures.where('projectId').equals(projectId).toArray();
+      const here = new Set(rows.map((r) => r.path));
+      const inBook =
+        rows.reduce((sum, r) => sum + r.size, 0) +
+        listed.filter((p) => !here.has(picturePath(p.id, p.ext))).reduce((sum, p) => sum + p.bytes, 0);
+      if (inBook + bytes.byteLength > MAX_BOOK_PICTURE_BYTES) throw new BookPicturesFullError(rows.some((r) => isTrashPath(r.path)));
+      const taken = new Set([...listed.map((p) => p.id), ...rows.map((r) => r.path.replace(/^.*\/|\..*$/g, ''))]);
+      let id: string;
+      do id = newId();
+      while (taken.has(id));
+      const path = picturePath(id, ext);
+      await pdb.pictureBytes.put({ projectId, path, bytes });
+      await pdb.pictures.put({ projectId, path, digest, size: bytes.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
+      return { id, path };
+    }).catch((e: unknown) => {
+      throw (e as { inner?: unknown }).inner instanceof BookPicturesFullError ? (e as { inner: Error }).inner : e;
+    });
+  }
+
+  /**
+   * Replace picture… (2026-12-13): `file` takes the place of picture `id` everywhere the book
+   * shows it, as a new picture with a new id (pictures are written once, preflight F2; the sync
+   * never writes over a picture file). In this order:
+   * 1. the file is checked and stored as addPicture does (the same refusals; nothing changes);
+   * 2. each text that shows the picture (pictureUses: scenes, sketchpads, entries, live cards) is
+   *    kept in History (`picture`); a text History cannot keep stops the replace;
+   * 3. in one transaction of the main database, each of those texts gets its picture lines pointed
+   *    at the new file (repointPictures: the path only; descriptions, captions and every other byte
+   *    stay), each only while it is still the text that was kept; the book's list gets the new
+   *    picture in the old one's place, with its description, and the cover moves with it. A failure
+   *    here changes no text and no list, and the new file is taken out again;
+   * 4. the old picture goes to the trash as Move to trash leaves it (restorable, with its
+   *    description). Should that fail, the old file stays in images/ unlisted: nothing is lost.
+   * The caller writes what the writer typed first. Resolves the new picture, the old one's file
+   * (`replaced`), the texts written and how many there were. NotFoundError for a picture neither listed nor here.
+   */
+  async replacePicture(projectId: string, id: string, file: NewPicture): Promise<{ picture: Picture; replaced: PictureFile; places: number; changed: string[] }> {
+    const { bytes, ext, digest } = await this.checkedPicture(file);
+    const m = await this.loadManifest(projectId);
+    const row = await this.pictureRow(projectId, id);
+    const was = picturesOf(m).find((p) => p.id === id);
+    if (!row && !was) throw new NotFoundError(`Picture ${id} not found`);
+    const from = { id, ext: row ? pictureExtOf(row.path)! : was!.ext };
+    const uses = await this.pictureUses(projectId, id);
+    const seen: FileRow[] = [];
+    for (const use of uses) {
+      const r = await this.db.files.get([projectId, use.path]);
+      if (!r) continue;
+      if (!(await this.keepText(projectId, r, 'picture'))) throw new HistoryNotKeptError(use.path);
+      seen.push(r);
+    }
+    const listed = picturesOf(m);
+    const added = await this.putNewPictureFile(projectId, bytes, ext, digest, listed);
+    const to = { id: added.id, ext };
+    const picture: Picture = { id: added.id, ext, description: was?.description ?? '', width: file.width, height: file.height, bytes: bytes.byteLength };
+    let changed: string[];
+    try {
+      changed = await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+        const written: string[] = [];
+        const updated = now();
+        for (const before of seen) {
+          const cur = await this.db.files.get([projectId, before.path]);
+          if (!cur || cur.localRev !== before.localRev) throw new Error(`${before.path} changed while the picture was being replaced`);
+          const text = repointedFile(cur, from, to, updated);
+          if (text === null) continue;
+          await this.putFile(projectId, cur.path, text);
+          written.push(cur.path);
+        }
+        const current = await this.loadManifest(projectId);
+        const list: unknown[] = Array.isArray(current.pictures) ? current.pictures : [];
+        const at = list.findIndex((v) => isEntryOf(v, id));
+        const pictures = at < 0 ? [...list.filter((v) => !isEntryOf(v, id)), picture] : list.flatMap((v, i) => (i === at ? [picture] : isEntryOf(v, id) ? [] : [v]));
+        const next: Manifest = { ...current, pictures };
+        if (current.cover === id) next.cover = picture.id;
+        await this.putManifest(projectId, next);
+        await this.db.projects.update(projectId, { updated });
+        return written;
+      });
+    } catch (e) {
+      await this.removePictureFile(projectId, added.path).catch((gone: unknown) => console.error(gone));
+      throw e;
+    }
+    // The old picture leaves as Move to trash takes it, with what the list said of it (F19).
+    const known = { description: was?.description ?? '', wasCover: m.cover === id };
+    try {
+      if (row) {
+        const trashedTo = await this.movePictureToTrash(projectId, id, row);
+        await this.notePictureTrashed(projectId, trashedTo, known);
+      } else if (was && (await this.getBinding(projectId))) {
+        // Its bytes are not here yet: as trashPicture marks it, the next pass keeps it in the trash.
+        await this.pictureDb.tombstones.put({ projectId, path: picturePath(was.id, was.ext), remoteRev: UNSEEN_PICTURE_REV });
+        await this.notePictureTrashed(projectId, pictureTrashPath(was.id, was.ext), known);
+      }
+    } catch (e) {
+      console.error('The replaced picture could not be moved to the trash; it stays in images/', e);
+    }
+    return { picture: { ...picture }, replaced: from, places: changed.length, changed };
   }
 
   /**
@@ -3195,6 +3323,16 @@ export class ProjectStore {
       ...listed.map((picture) => ({ picture, here: here.has(picturePath(picture.id, picture.ext)) })),
       ...rows.filter((r) => !named.has(r.path)).map((r) => ({ picture: unlisted(r), here: true })),
     ];
+  }
+
+  /**
+   * Where a picture that is not here is (for its empty frame): `listed` in the book's list (its bytes
+   * not on this device yet), `in-trash` in the book's trash under its own name, else `none`. One read
+   * of the list and, for a picture not listed, one of the trash: no more than the frame read before.
+   */
+  async pictureWhereabouts(projectId: string, id: string, ext: PictureExt): Promise<'listed' | 'in-trash' | 'none'> {
+    if (picturesOf(await this.loadManifest(projectId)).some((p) => p.id === id)) return 'listed';
+    return (await this.pictureDb.pictures.get([projectId, pictureTrashPath(id, ext)])) ? 'in-trash' : 'none';
   }
 
   /**
@@ -3252,34 +3390,7 @@ export class ProjectStore {
     }
     let trashedTo = '';
     try {
-      await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
-        const stored = await pdb.pictureBytes.get([projectId, row.path]);
-        const ext = pictureExtOf(row.path)!;
-        let trash = pictureTrashPath(id, ext);
-        let earlier = await pdb.pictures.get([projectId, trash]);
-        // Write-once: a trash copy already there is kept. If it holds other bytes (the picture was
-        // trashed before and came back changed), a trash copy with these bytes under another name
-        // is kept instead (review I1: the trash does not grow), or this copy goes in under a new name.
-        if (earlier && earlier.digest !== row.digest) {
-          const same = (await pdb.pictures.where('projectId').equals(projectId).toArray()).find(
-            (r) => isTrashPath(r.path) && r.digest === row.digest,
-          );
-          if (same) [trash, earlier] = [same.path, same];
-        }
-        while (earlier && earlier.digest !== row.digest) {
-          trash = pictureTrashPath(newId(), ext);
-          earlier = await pdb.pictures.get([projectId, trash]);
-        }
-        if (!earlier) {
-          if (!stored) throw new Error(`The bytes of ${row.path} are missing`);
-          await pdb.pictureBytes.put({ projectId, path: trash, bytes: stored.bytes });
-          await pdb.pictures.put({ ...row, path: trash, localRev: 1, remoteRev: null, dirty: true, pushing: null });
-        }
-        if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev, digest: row.digest });
-        await pdb.pictures.delete([projectId, row.path]);
-        await pdb.pictureBytes.delete([projectId, row.path]);
-        trashedTo = trash;
-      });
+      trashedTo = await this.movePictureToTrash(projectId, id, row);
     } catch (e) {
       // The entry goes back where it was (review M4). If even that fails, the caller is told both.
       const restored = await this.updateManifest(projectId, (m) => {
@@ -3301,6 +3412,42 @@ export class ProjectStore {
     // What the list said of it goes with the entry: kept on this device, for the trash and a restore (F19).
     const entry = picturesOf({ pictures: removed.entries })[0];
     await this.notePictureTrashed(projectId, trashedTo, { description: entry?.description ?? '', wasCover: removed.cover });
+  }
+
+  /**
+   * Moves the bytes of picture `id` (its row in images/) to the trash, in one transaction of the
+   * picture database: to trash/<id>.<ext>, leaving a tombstone for images/<id>.<ext> if it was ever
+   * pushed. Write-once: a trash copy with the same bytes already there is kept; one with other
+   * bytes is left alone and this copy goes in under a new name. Resolves the trash path.
+   */
+  private async movePictureToTrash(projectId: string, id: string, row: PictureRow): Promise<string> {
+    const pdb = this.pictureDb;
+    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+      const stored = await pdb.pictureBytes.get([projectId, row.path]);
+      const ext = pictureExtOf(row.path)!;
+      let trash = pictureTrashPath(id, ext);
+      let earlier = await pdb.pictures.get([projectId, trash]);
+      // Write-once: a trash copy already there is kept. If it holds other bytes (the picture was
+      // trashed before and came back changed), a trash copy with these bytes under another name
+      // is kept instead (review I1: the trash does not grow), or this copy goes in under a new name.
+      if (earlier && earlier.digest !== row.digest) {
+        const same = (await pdb.pictures.where('projectId').equals(projectId).toArray()).find((r) => isTrashPath(r.path) && r.digest === row.digest);
+        if (same) [trash, earlier] = [same.path, same];
+      }
+      while (earlier && earlier.digest !== row.digest) {
+        trash = pictureTrashPath(newId(), ext);
+        earlier = await pdb.pictures.get([projectId, trash]);
+      }
+      if (!earlier) {
+        if (!stored) throw new Error(`The bytes of ${row.path} are missing`);
+        await pdb.pictureBytes.put({ projectId, path: trash, bytes: stored.bytes });
+        await pdb.pictures.put({ ...row, path: trash, localRev: 1, remoteRev: null, dirty: true, pushing: null });
+      }
+      if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev, digest: row.digest });
+      await pdb.pictures.delete([projectId, row.path]);
+      await pdb.pictureBytes.delete([projectId, row.path]);
+      return trash;
+    });
   }
 
   /**

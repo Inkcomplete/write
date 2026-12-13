@@ -1702,6 +1702,8 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 }
 .picture-bar button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
 .picture-bar p { flex-basis: 100%; margin: 0; font-size: var(--text-sm); text-align: center; }
+/* Replace picture…'s sentence: out of the bar's rows while it has nothing to say, still a live region. */
+.picture-bar .picture-said:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; }
 /* Insert a picture: a little wider than other dialogs, and scrolls on a short screen. */
 .picture-dialog { max-width: 520px; max-height: calc(100dvh - 32px); overflow-y: auto; }
 .picture-dialog h3 { margin: 0 0 6px; font-size: var(--text-md); font-weight: 600; }
@@ -2383,3 +2385,5 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .world-import-table td:first-child, .world-import-table thead th:first-child { width: 1%; text-align: center; }
 .world-import-table input[type='checkbox'] { display: block; width: 18px; height: 18px; min-height: 0; margin: 0 auto; padding: 0; accent-color: var(--accent); }
 .world-import-table select { width: auto; min-height: 36px; padding: 0 28px 0 10px; color: var(--fg); }
+/* Replace picture…'s sentence on the Pictures page: no room taken while it says nothing. */
+.pictures-replaced:empty { margin: 0; }
