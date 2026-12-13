@@ -25,8 +25,8 @@ import { cardIdOf, parsePath, type PictureExt } from '../project/paths';
 import { BookPicturesFullError } from '../store/projectStore';
 import { pictureAt, positionOf, type PictureAt, type PictureOptions } from '../editor/pictureNode';
 import { trackPictureEditor } from './openPictureEditors';
-import { announcePicture } from './PictureLive';
-import { NOT_REPLACED, replacedSentence, replacePictureInOpenBook, replaceQuestion } from './replacePicture';
+import { sayAboutPicture, usePictureSaid } from './pictureSaid';
+import { NOT_REPLACED, replacedSentence, replacePictureInOpenBook, replaceQuestion, replacing as replaceRunning, useReplacing } from './replacePicture';
 import type { PictureAttrs } from '../editor/markdown';
 import type { Picture } from '../project/types';
 
@@ -142,8 +142,9 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
   /** The chosen file is made ready as Insert picture does (a cover as a cover), then asked about if the picture is used elsewhere too. */
   const takeReplacement = async (f: File) => {
     const at = replacing.current;
-    if (!at) return;
+    if (!at || replaceRunning()) return;
     setProblem(null);
+    sayAboutPicture('');
     const store = getStore();
     let file: IntakeResult;
     try {
@@ -154,15 +155,25 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
       reselect(at);
       return;
     }
-    const uses = await store.pictureUses(projectId, at.id, typedText(projectId)).catch(() => []);
+    let uses: unknown[];
+    try {
+      uses = await store.pictureUses(projectId, at.id, typedText(projectId));
+    } catch (e) {
+      // Not knowing where it is used, the question could not be asked: nothing is replaced.
+      console.error(e);
+      setProblem(NOT_REPLACED);
+      reselect(at);
+      return;
+    }
     if (uses.length > 1) setOpen({ kind: 'replace', at, file, uses: uses.length });
     else void replace(at, file);
   };
 
   const replace = async (at: PictureAt, file: IntakeResult) => {
     const done = await replacePictureInOpenBook(projectId, at.id, file);
+    if (done.status === 'busy') return;
     if (done.status === 'done') {
-      announcePicture(replacedSentence(done.places));
+      sayAboutPicture(replacedSentence(done.places), done.picture.id);
       reselect({ id: done.picture.id, nth: at.nth });
     } else {
       setProblem(done.status === 'refused' ? done.sentence : NOT_REPLACED);
@@ -219,7 +230,7 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
             onTrash={(attrs) => void askTrash(attrs.id, attrs.ext)}
             onReplace={(pos) => {
               const at = pictureAt(editor.state.doc, pos);
-              if (!at) return;
+              if (!at || replaceRunning()) return;
               setProblem(null);
               replacing.current = at;
               replaceInput.current?.click();
@@ -316,6 +327,12 @@ function SelectedPictureBar({
 }) {
   const [picked, setPicked] = useState(() => selectedPicture(editor));
   const [top, setTop] = useState<number | null>(null);
+  const busy = useReplacing();
+  // What Replace picture… said about this picture: put in the polite line once it is on the page,
+  // so it is read out (a live region that arrives with its words may be read by no one).
+  const sayNow = usePictureSaid(picked?.attrs.id ?? null);
+  const [said, setSaid] = useState('');
+  useEffect(() => setSaid(sayNow), [sayNow]);
   const wrap = editor.view.dom.closest('.scene-text') as HTMLElement | null;
   const bar = useRef<HTMLDivElement>(null);
   // Move to trash is offered where it can work: a picture in the book's list (here or not yet) or
@@ -380,7 +397,7 @@ function SelectedPictureBar({
             Edit description
           </button>
           {canTrash && (
-            <button type="button" onMouseDown={keep} onClick={() => onReplace(picked.pos)}>
+            <button type="button" onMouseDown={keep} disabled={busy} onClick={() => onReplace(picked.pos)}>
               Replace picture…
             </button>
           )}
@@ -399,6 +416,11 @@ function SelectedPictureBar({
             </button>
           )}
         </>
+      )}
+      {picked && (
+        <p role="status" className="muted picture-said">
+          {said}
+        </p>
       )}
       {problem && (
         <p role="alert" className="error">

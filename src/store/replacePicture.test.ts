@@ -3,7 +3,7 @@
 // book's list and the cover with it), and the old picture then goes to the trash as Move to trash
 // leaves it. Nothing else of any text changes.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BookPicturesFullError, MAX_BOOK_PICTURE_BYTES, NotFoundError, ProjectStore } from './projectStore';
+import { BookPicturesFullError, HistoryNotKeptError, MAX_BOOK_PICTURE_BYTES, NotFoundError, ProjectStore } from './projectStore';
 import { PictureTooLargeError } from '../storage/types';
 import { parseManifest, picturesOf } from '../project/manifest';
 import { writePictureLine } from '../project/pictures';
@@ -229,7 +229,7 @@ describe('replacePicture', () => {
   it('when History cannot keep a text, nothing is replaced (so every text can go back)', async () => {
     const { store, id, old, scene } = await book();
     vi.spyOn(store.history, 'keep').mockResolvedValue(null);
-    await expect(store.replacePicture(id, old.id, newJpeg)).rejects.toThrow();
+    await expect(store.replacePicture(id, old.id, newJpeg)).rejects.toBeInstanceOf(HistoryNotKeptError);
     vi.restoreAllMocks();
     expect((await store.readScene(id, scene.id)).body).toContain(`images/${old.id}.png`);
     expect(await store.pictureDb.pictures.where('projectId').equals(id).count()).toBe(2);

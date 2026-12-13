@@ -259,6 +259,14 @@ export class BookPicturesFullError extends Error {
   }
 }
 
+/** Replace picture…: History could not keep a text the replace would change, so nothing was changed. */
+export class HistoryNotKeptError extends Error {
+  constructor(path: string) {
+    super(`The text of ${path} could not be kept in History`);
+    this.name = 'HistoryNotKeptError';
+  }
+}
+
 /** A picture to add: its bytes as they are to be stored (JPEG or PNG, already scaled), with its size in pixels. */
 export interface NewPicture {
   bytes: Uint8Array;
@@ -3230,7 +3238,7 @@ export class ProjectStore {
     for (const use of uses) {
       const r = await this.db.files.get([projectId, use.path]);
       if (!r) continue;
-      if (!(await this.keepText(projectId, r, 'picture'))) throw new Error(`The text of ${use.path} could not be kept in History`);
+      if (!(await this.keepText(projectId, r, 'picture'))) throw new HistoryNotKeptError(use.path);
       seen.push(r);
     }
     const listed = picturesOf(m);

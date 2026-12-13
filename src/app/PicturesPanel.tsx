@@ -20,7 +20,7 @@ import { useProject } from './useProject';
 import { onPicturesChange, picturesChanged } from './pictureSource';
 import { bookPictures, needsDescription, thumbnail, type BookPicture } from './pictureThumbs';
 import { NOT_TRASHED, PICTURE_FILES, PICTURE_HELP, places, typedText } from './InsertPicture';
-import { NOT_REPLACED, replacedSentence, replacePictureInOpenBook, replaceQuestion } from './replacePicture';
+import { NOT_REPLACED, replacedSentence, replacePictureInOpenBook, replaceQuestion, replacing as replaceRunning, useReplacing } from './replacePicture';
 import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES, type IntakeResult } from '../project/imageIntake';
 import { cardIdOf, parsePath } from '../project/paths';
 import { requestSync } from '../sync/syncScheduler';
@@ -161,7 +161,7 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
   /** Replace picture…: the chosen file is made ready as Add pictures does (a cover as a cover), then asked about if the picture is used. */
   const takeReplacement = async (f: File) => {
     const p = replacing.current;
-    if (!p) return;
+    if (!p || replaceRunning()) return;
     setProblem(null);
     setReplaced('');
     let file: IntakeResult;
@@ -172,15 +172,23 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
       backTo(p.picture.id);
       return;
     }
-    const uses = await getStore()
-      .pictureUses(projectId, p.picture.id, typedText(projectId))
-      .catch(() => []);
+    let uses: unknown[];
+    try {
+      uses = await getStore().pictureUses(projectId, p.picture.id, typedText(projectId));
+    } catch (e) {
+      // Not knowing where it is used, the question could not be asked: nothing is replaced.
+      console.error(e);
+      setProblem(NOT_REPLACED);
+      backTo(p.picture.id);
+      return;
+    }
     if (uses.length > 0) setDialog({ kind: 'replace', p, file, uses: uses.length });
     else void replace(p, file);
   };
 
   const replace = async (p: BookPicture, file: IntakeResult) => {
     const done = await replacePictureInOpenBook(projectId, p.picture.id, file);
+    if (done.status === 'busy') return;
     if (done.status === 'done') {
       setReplaced(replacedSentence(done.places));
       focusOnceListed.current = done.picture.id;
@@ -299,6 +307,7 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
                 else if (what === 'no-cover') void change(() => getStore().setCover(projectId, null)).then(() => backTo(p.picture.id));
                 else if (what === 'describe') setDialog({ kind: 'describe', p });
                 else if (what === 'replace') {
+                  if (replaceRunning()) return;
                   // Focus goes back to the menu button: there it is when the chooser closes, chosen or not.
                   replacing.current = p;
                   backTo(p.picture.id);
@@ -394,6 +403,7 @@ function PictureTile({
   const name = nameOf(p);
   const id = p.picture.id;
   const needs = needsDescription(p);
+  const busy = useReplacing();
   return (
     <li className="picture-tile" data-menu-root={id} {...rootProps}>
       <figure className={p.here ? 'picture-thumb' : 'picture-thumb missing'}>
@@ -439,7 +449,7 @@ function PictureTile({
           <button type="button" onClick={() => act('describe')}>
             Edit description
           </button>
-          <button type="button" onClick={() => act('replace')}>
+          <button type="button" disabled={busy} onClick={() => act('replace')}>
             Replace picture…
           </button>
           <button type="button" onClick={() => act('uses')}>

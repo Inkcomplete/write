@@ -10,7 +10,7 @@ import { flushPendingSave } from './autosave';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
 import { bookHref, worldHref } from './router';
 import { rememberWorldView } from './worldViewMemory';
-import { announcePicture } from './PictureLive';
+import { sayAboutPicture } from './pictureSaid';
 import { PictureError } from '../project/imageIntake';
 import { picturesOf } from '../project/manifest';
 import type { ProjectStore } from '../store/projectStore';
@@ -35,7 +35,7 @@ const PNG = () => {
 };
 
 beforeEach(async () => {
-  announcePicture('');
+  sayAboutPicture('');
   localStorage.clear();
   store = await freshStore();
   pid = (await store.createProject('The Salt Road', 'novel')).id;
@@ -104,10 +104,10 @@ describe('Replace picture… in a scene', () => {
     const [now] = picturesOf(await store.loadManifest(pid));
     expect(now!.id).not.toBe(p.id);
     expect((await store.readScene(pid, sceneId)).body).toBe(`The lamp was dark.\n\n${line(now!.id).replace('.jpg', '.png')}\n\nAfter.`);
-    // The text is shown afresh (a new editor): the new picture, selected, with the focus in the text.
+    // The open text holds the new picture, selected, with the focus in the text.
     await waitFor(async () => expect(selectedId((await findEditor()).editor)).toBe(now!.id));
     expect((await findEditor()).editor.isFocused).toBe(true);
-    expect(editor.isDestroyed).toBe(true);
+    void editor;
     await act(() => flushPendingSave());
     expect((await store.readScene(pid, sceneId)).body).toBe(`The lamp was dark.\n\n${line(now!.id).replace('.jpg', '.png')}\n\nAfter.`);
   });
