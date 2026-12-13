@@ -295,6 +295,37 @@ describe('the Board', () => {
     expect(await placeOf(b)).toEqual({ x: 120, y: 600 });
   });
 
+  it('Escape on the toolbar stops drawing an area', async () => {
+    await card('Harbour', 80, 80);
+    await openBoard();
+    await userEvent.click(await screen.findByRole('button', { name: 'Area' }));
+    expect(await screen.findByText('Drag on the board to draw the area. Escape stops.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Area' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByText('Drag on the board to draw the area. Escape stops.')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Area' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('a drag whose write fails puts the card back and says so', async () => {
+    await card('Harbour', 100, 100);
+    await openBoard();
+    const el = await cardButton(/^Harbour\./);
+    vi.spyOn(store, 'placeCards').mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientX: 150, clientY: 150, isPrimary: true });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: 200, clientY: 190, isPrimary: true });
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: 250, clientY: 230, isPrimary: true });
+    expect(await screen.findByText('“Harbour” could not be moved.')).toBeVisible();
+    await waitFor(() => expect(el.closest<HTMLElement>('[data-world-card-item]')!.style.transform).toBe('translate(100px, 100px)'));
+  });
+
+  it('a remembered zoom out of range is clamped', async () => {
+    await card('Harbour', 80, 80);
+    rememberWorldView(pid, { boards: { [magic]: { x: 0, y: 0, zoom: 0 } } });
+    await openBoard();
+    expect(await screen.findByText('25%')).toBeVisible();
+  });
+
   it('deleting an area leaves its cards where they are', async () => {
     await store.setArea(pid, magic, 'area00000001', { name: 'Places', rect: { x: 400, y: 0, w: 400, h: 300 } });
     const inside = await card('Harbour', 450, 40);

@@ -12,7 +12,7 @@ import { useDismissOutside } from './useMenu';
 import { useWorld } from './useWorld';
 import { AreaMenu } from './WorldOutline';
 import { UNTITLED_AREA, WorldUiContext, addArea, addCard, cardsCount, deleteArea, trashCards, withUndo } from './worldUi';
-import { STATE_LABELS, cardName } from './worldWords';
+import { STATE_LABELS, cardName, cardsSaid } from './worldWords';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
 import { CARD_W, areaOf, cardMiddle, freeSpot } from '../world/layout';
 import { cardsOn, type WorldArea, type WorldCard } from '../world/model';
@@ -65,6 +65,13 @@ export function nearestInDirection(from: WorldCard, cards: WorldCard[], dir: Dir
     if (!best || (cone && !best.cone) || (cone === best.cone && score < best.score)) best = { card: c, score, cone };
   }
   return best?.card ?? null;
+}
+
+/** A view kept on the device, made safe: numbers that are not, or a zoom out of range, are mended. */
+function keptView(v: View | undefined): View {
+  if (!v) return { x: 0, y: 0, zoom: 1 };
+  const n = (x: unknown, or: number) => (typeof x === 'number' && Number.isFinite(x) ? x : or);
+  return { x: n(v.x, 0), y: n(v.y, 0), zoom: clampZoom(n(v.zoom, 1)) };
 }
 
 const transformOf = (v: View) => `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
@@ -129,7 +136,7 @@ export default function WorldBoard({
   const board = world.boards.find((b) => b.id === boardId) ?? null;
   const cards = useMemo(() => cardsOn(world, boardId), [world, boardId]);
   const reduced = useReducedMotion();
-  const [view, setViewState] = useState<View>(() => readWorldView(projectId).boards[boardId] ?? { x: 0, y: 0, zoom: 1 });
+  const [view, setViewState] = useState<View>(() => keptView(readWorldView(projectId).boards[boardId]));
   const [animate, setAnimate] = useState(false);
   // Where a card or area was dropped, until the world read back after the write says the same.
   const [cardsAt, setCardsAt] = useState<ReadonlyMap<string, Point>>(new Map());
@@ -285,6 +292,7 @@ export default function WorldBoard({
     );
     letGoCards(moves);
     if (done !== null) sayMoved(moves);
+    else ui.say(moves.length === 1 ? `${cardsSaid(now.current.world, [moves[0]!.id])} could not be moved.` : `${cardsCount(moves.length)} could not be moved.`);
   };
   function commitRun() {
     const r = run.current;
@@ -589,7 +597,7 @@ export default function WorldBoard({
         const rect = { x: Math.round(g.area.x + g.d.x), y: Math.round(g.area.y + g.d.y), w: g.area.w, h: g.area.h };
         const before = { x: g.area.x, y: g.area.y, w: g.area.w, h: g.area.h };
         const moves = [...g.cards].map(([id, o]) => ({ id, from: o, to: { x: Math.round(o.x + g.d.x), y: Math.round(o.y + g.d.y) } }));
-        void moveArea(g.area, before, rect, moves, `The area “${g.area.name || UNTITLED_AREA}” moved.`);
+        void moveArea(g.area, before, rect, moves, `The area “${g.area.name || UNTITLED_AREA}” moved.`, `The area “${g.area.name || UNTITLED_AREA}” could not be moved.`);
         return;
       }
       case 'size': {
@@ -597,13 +605,13 @@ export default function WorldBoard({
         const rect = { x: Math.round(g.rect.x), y: Math.round(g.rect.y), w: Math.round(g.rect.w), h: Math.round(g.rect.h) };
         const before = { x: g.area.x, y: g.area.y, w: g.area.w, h: g.area.h };
         if (rect.x === before.x && rect.y === before.y && rect.w === before.w && rect.h === before.h) return;
-        void moveArea(g.area, before, rect, [], `The area “${g.area.name || UNTITLED_AREA}” was resized.`);
+        void moveArea(g.area, before, rect, [], `The area “${g.area.name || UNTITLED_AREA}” was resized.`, `The area “${g.area.name || UNTITLED_AREA}” could not be resized.`);
         return;
       }
     }
   };
   /** An area's new place or size, and the cards that move with it: one write, one undo step. */
-  const moveArea = async (area: WorldArea, before: Rect, rect: Rect, moves: Move[], said: string) => {
+  const moveArea = async (area: WorldArea, before: Rect, rect: Rect, moves: Move[], said: string, failed: string) => {
     setAreasAt((m) => new Map(m).set(area.id, rect));
     holdCards(moves);
     const done = await withUndo(
@@ -624,29 +632,31 @@ export default function WorldBoard({
       return n;
     });
     letGoCards(moves);
-    if (done) ui.say(said);
+    ui.say(done ? said : failed);
   };
 
   // Wheel: pans; with Ctrl or Cmd (and a trackpad's pinch, which arrives so) it zooms about the pointer.
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = (e: WheelEvent) => {
+    e.preventDefault();
+    still();
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const v = viewRef.current;
+    viewRef.current =
+      e.ctrlKey || e.metaKey ? zoomAbout(v, local(e), v.zoom * Math.exp(-e.deltaY * k * 0.002)) : { ...v, x: v.x - e.deltaX * k, y: v.y - e.deltaY * k };
+    if (frame.current === null) frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      paintView();
+    });
+    settle();
+  };
   useEffect(() => {
     const vp = viewport.current;
     if (!vp) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      still();
-      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-      const v = viewRef.current;
-      viewRef.current =
-        e.ctrlKey || e.metaKey ? zoomAbout(v, local(e), v.zoom * Math.exp(-e.deltaY * k * 0.002)) : { ...v, x: v.x - e.deltaX * k, y: v.y - e.deltaY * k };
-      if (frame.current === null) frame.current = requestAnimationFrame(() => {
-        frame.current = null;
-        paintView();
-      });
-      settle();
-    };
+    const onWheel = (e: WheelEvent) => wheel.current(e);
     vp.addEventListener('wheel', onWheel, { passive: false });
     return () => vp.removeEventListener('wheel', onWheel);
-  });
+  }, []);
 
   // ---- Keyboard -------------------------------------------------------------------------------
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -736,7 +746,16 @@ export default function WorldBoard({
 
   return (
     <div className="world-board">
-      <div className="world-board-tools">
+      <div
+        className="world-board-tools"
+        onKeyDown={(e) => {
+          // The hint says Escape stops: from the toolbar (where focus is after Area) too.
+          if (e.key === 'Escape' && drawing) {
+            e.stopPropagation();
+            setDrawing(false);
+          }
+        }}
+      >
         <button type="button" onClick={newCardInView}>
           Card
         </button>
