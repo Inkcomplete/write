@@ -175,7 +175,7 @@ describe('lists, strike-through and underline in the Markdown file', () => {
     // The app's own importer reads it back as the editor's strike-through.
     const back = splitManuscript(markdownToBlocks(md(book([folder('c', 'One', [scene('a')])], { a: body }))))[0]!.scenes[0]!.body;
     expect(mdToDoc(back)).toEqual(mdToDoc(body));
-    expect(markdownToBlocks('x \\<s>y</s> <s> z</s>')[0]!.text).toBe('x \\<s>y</s> <s> z</s>');
+    expect(markdownToBlocks('x \\<s>y</s> <s> z</s>')[0]).toEqual({ kind: 'p', text: 'x \\<s>y</s> <s> z</s>' });
   });
 
   it('two lists that meet stay two lists, the second numbered from 1, with the end marker between them', () => {

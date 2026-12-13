@@ -511,7 +511,7 @@ describe('pictures in the Word document (F27)', () => {
     const withCover = buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures, cover: { path: `images/${C}.jpg`, bytes: JPG, width: 16, height: 24, description: '' } });
     const { blocks: back, dropped } = await docxToBlocks(withCover.buffer.slice(withCover.byteOffset, withCover.byteOffset + withCover.byteLength) as ArrayBuffer);
     expect(dropped.images).toBe(4);
-    expect(back.map((b) => [b.kind, b.text])).toEqual([
+    expect(back.map((b) => [b.kind, 'text' in b ? b.text : b.items])).toEqual([
       ['h1', 'The Salt Road'],
       ['h1', 'One'],
       ['p', 'Before.'],

@@ -1,6 +1,6 @@
 import mammoth from 'mammoth/mammoth.browser';
 import { unzipSync, strFromU8 } from 'fflate';
-import { docToMd } from '../editor/markdown';
+import { docToMd, type ListLevel } from '../editor/markdown';
 import type { Block } from './splitManuscript';
 
 export interface Dropped {
@@ -10,7 +10,8 @@ export interface Dropped {
   images: number;
 }
 
-const STYLE_MAP = ["p[style-name='Title'] => h1:fresh"];
+// Mammoth leaves underline out unless it is mapped; strike-through it writes as <s> itself.
+const STYLE_MAP = ["p[style-name='Title'] => h1:fresh", 'u => u'];
 const BREAK_TEXT = /^(\*\*\*|\* \* \*|#)$/;
 
 const count = (xml: string, re: RegExp) => xml.match(re)?.length ?? 0;
@@ -33,45 +34,94 @@ function countDropped(data: ArrayBuffer): Dropped {
   };
 }
 
-type TextNode = { type: 'text'; text: string; marks?: { type: 'bold' | 'italic' }[] };
+type MarkType = 'bold' | 'italic' | 'strike' | 'underline';
+type TextNode = { type: 'text'; text: string; marks?: { type: MarkType }[] };
+
+const MARK_TAGS: Record<string, MarkType> = { strong: 'bold', b: 'bold', em: 'italic', i: 'italic', s: 'strike', strike: 'strike', del: 'strike', u: 'underline' };
+const MARK_ORDER: readonly MarkType[] = ['bold', 'italic', 'strike', 'underline'];
 
 /** Inline HTML to editor text nodes; the editor's serialiser decides how to write the Markdown. */
-function inlineNodes(node: Node, bold = false, italic = false): TextNode[] {
+function inlineNodes(node: Node, marks: ReadonlySet<MarkType> = new Set()): TextNode[] {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent ?? '';
     if (!text) return [];
-    const marks = [...(bold ? [{ type: 'bold' as const }] : []), ...(italic ? [{ type: 'italic' as const }] : [])];
-    return [marks.length ? { type: 'text', text, marks } : { type: 'text', text }];
+    const on = MARK_ORDER.filter((m) => marks.has(m)).map((type) => ({ type }));
+    return [on.length ? { type: 'text', text, marks: on } : { type: 'text', text }];
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return [];
   const el = node as Element;
   const tag = el.tagName.toLowerCase();
   if (tag === 'img') return [];
   if (tag === 'br') return [{ type: 'text', text: ' ' }];
-  const b = bold || tag === 'strong' || tag === 'b';
-  const i = italic || tag === 'em' || tag === 'i';
-  return Array.from(el.childNodes).flatMap((c) => inlineNodes(c, b, i));
+  const mark = MARK_TAGS[tag];
+  const inner = mark ? new Set([...marks, mark]) : marks;
+  return Array.from(el.childNodes).flatMap((c) => inlineNodes(c, inner));
 }
 
-function inline(el: Element): string {
-  return docToMd({ type: 'doc', content: [{ type: 'paragraph', content: inlineNodes(el) }] });
+/** Inline Markdown for `nodes`, with only ordinary white space collapsed: U+00A0, U+202F and friends are deliberate (« mot », Bonjour !). */
+function inline(nodes: readonly Node[]): string {
+  const content = nodes.flatMap((n) => inlineNodes(n));
+  return docToMd({ type: 'doc', content: [{ type: 'paragraph', content }] })
+    .replace(/[ \t\r\n]+/g, ' ')
+    .replace(/^ | $/g, '');
 }
+
+/** A paragraph of only (non-breaking) spaces is empty. */
+const isBlank = (text: string) => !/\S/.test(text);
 
 const BLOCK_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'li']);
+const isList = (el: Element) => el.tagName === 'UL' || el.tagName === 'OL';
+
+type Item = Extract<Block, { kind: 'list' }>['items'][number];
+
+/**
+ * The items of a `ul` or `ol` at `level`: each `li`'s own inline content, then its lists one level
+ * deeper (a fourth level and below arrive at the third). An `li` holding several paragraphs gives
+ * one item per paragraph; an empty one gives none.
+ */
+function listItems(list: Element, level: ListLevel, out: Item[]): void {
+  const ordered = list.tagName === 'OL';
+  const deeper = Math.min(level + 1, 2) as ListLevel;
+  const push = (nodes: readonly Node[]) => {
+    const md = inline(nodes);
+    if (!isBlank(md)) out.push({ level, ordered, md });
+  };
+  for (const child of Array.from(list.children)) {
+    if (isList(child)) {
+      listItems(child, deeper, out); // a list directly inside a list: as if inside the item before it
+      continue;
+    }
+    let run: Node[] = [];
+    for (const node of Array.from(child.childNodes)) {
+      const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : null;
+      if (el && (isList(el) || BLOCK_TAGS.has(el.tagName.toLowerCase()))) {
+        push(run);
+        run = [];
+        if (isList(el)) listItems(el, deeper, out);
+        else push([el]);
+      } else run.push(node);
+    }
+    push(run);
+  }
+}
 
 function collect(parent: Element, out: Block[]): void {
   for (const el of Array.from(parent.children)) {
     const tag = el.tagName.toLowerCase();
-    if (!BLOCK_TAGS.has(tag)) {
-      collect(el, out); // lists, tables, quotes: read the paragraphs inside
+    if (isList(el)) {
+      const items: Item[] = [];
+      listItems(el, 0, items);
+      if (items.length) out.push({ kind: 'list', items });
       continue;
     }
-    // Only ordinary white space: U+00A0, U+202F and friends are deliberate (« mot », Bonjour !).
-    const text = inline(el).replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '');
-    const blank = !/\S/.test(text); // a paragraph of only (non-breaking) spaces is empty
+    if (!BLOCK_TAGS.has(tag)) {
+      collect(el, out); // tables, quotes: read the paragraphs inside
+      continue;
+    }
+    const text = inline([el]);
     if (tag === 'h1' || tag === 'h2') out.push({ kind: tag, text });
-    else if (!blank && BREAK_TEXT.test((el.textContent ?? '').trim()) && tag === 'p') out.push({ kind: 'break', text: '' });
-    else if (!blank) out.push({ kind: 'p', text });
+    else if (!isBlank(text) && BREAK_TEXT.test((el.textContent ?? '').trim()) && tag === 'p') out.push({ kind: 'break', text: '' });
+    else if (!isBlank(text)) out.push({ kind: 'p', text });
   }
 }
 

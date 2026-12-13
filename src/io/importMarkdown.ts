@@ -1,3 +1,4 @@
+import { docToMd, LIST_END, LIST_START, mdToDoc, type ListLevel } from '../editor/markdown';
 import type { Block } from './splitManuscript';
 
 const BREAK = /^(\*\*\*|\* \* \*|---|___|#)$/;
@@ -29,27 +30,101 @@ function strikeTags(text: string): string {
   return out + text.slice(from);
 }
 
-/** Reads Markdown into blocks. Paragraph text is passed through as inline Markdown, `<s>` read as `~~`. */
-export function markdownToBlocks(md: string): Block[] {
+/**
+ * Inline Markdown as stored: `<s>` read as `~~`, and text holding `~~`, `<u>` or `</u>` read by the
+ * lenient reader and written again, so its strike and underline marks are stored in the editor's
+ * order (a file from elsewhere has no bytes to keep).
+ */
+function inlineMd(text: string): string {
+  const md = strikeTags(text);
+  return /~~|<\/?u>/.test(md) ? docToMd(mdToDoc(md, { lenient: true })) : md;
+}
+
+/** A list item line: indent, `-`, `*`, `+`, `N.` or `N)`, then a space and the text, or nothing. */
+const ITEM = /^([ \t]*)(?:([-*+])|([0-9]{1,9})[.)])(?:[ \t]+([^\n]*))?$/;
+type Item = Extract<Block, { kind: 'list' }>['items'][number];
+
+/** The indent of a line in columns, a tab counting as four. */
+const columns = (indent: string) => [...indent].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
+
+/**
+ * Lines (the first an item line) as list items. An item two or more columns further in than the
+ * item before it is one level deeper (a fourth level and below arrive at the third); a line that
+ * is not an item goes on the text of the item before it, as a Markdown reader reads it.
+ */
+function listOf(lines: readonly string[]): Item[] {
+  const items: Item[] = [];
+  const indents: number[] = [];
+  for (const line of lines) {
+    const m = ITEM.exec(line);
+    if (!m) {
+      const last = items[items.length - 1]!;
+      last.md = `${last.md} ${line.trim()}`.trim();
+      continue;
+    }
+    const col = columns(m[1]!);
+    while (indents.length > 1 && col < indents[indents.length - 1]!) indents.pop();
+    if (!indents.length) indents.push(col);
+    else if (col >= indents[indents.length - 1]! + 2 && indents.length < 3) indents.push(col);
+    const text = (m[4] ?? '').replace(/^[ \t]+|[ \t]+$/g, '');
+    // The Markdown export writes an empty item as `&nbsp;`.
+    items.push({ level: (indents.length - 1) as ListLevel, ordered: m[3] !== undefined, md: text === '&nbsp;' ? '' : text });
+  }
+  return items.map((it) => ({ ...it, md: inlineMd(it.md) }));
+}
+
+/**
+ * Reads Markdown into blocks. Paragraph text is passed through as inline Markdown (see inlineMd).
+ * With `lists` (the default), a run of lines that holds two item lines in a row becomes a list from
+ * the first of them; the lines before it are a paragraph. A lone item line, and items with blank
+ * lines between them, stay paragraphs. A `<!-- list -->` or `<!-- end list -->` line that starts a
+ * block is no text; after a list (the Markdown export writes the end marker between two lists of
+ * one kind) the item lines after the end marker are a list even when there is only one.
+ */
+export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[] {
+  const lists = opts?.lists ?? true;
   const blocks: Block[] = [];
   let lines: string[] = [];
-  const endParagraph = () => {
-    if (lines.length) blocks.push({ kind: 'p', text: strikeTags(lines.join(' ')) });
-    lines = [];
+  /** After an end marker that closed a list: the next run of lines may be a list of one item. */
+  let afterEnd = false;
+  const paragraph = (from: string[]) => {
+    if (from.length) blocks.push({ kind: 'p', text: inlineMd(from.map((l) => l.trim()).join(' ')) });
   };
-  for (const raw of md.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n')) {
+  const endParagraph = () => {
+    if (!lines.length) return;
+    const isItem = (i: number) => ITEM.test(lines[i] ?? '\n');
+    let start = -1;
+    if (lists) {
+      if (afterEnd && isItem(0)) start = 0;
+      else for (let i = 0; i + 1 < lines.length && start < 0; i++) if (isItem(i) && isItem(i + 1)) start = i;
+    }
+    if (start < 0) paragraph(lines);
+    else {
+      paragraph(lines.slice(0, start));
+      blocks.push({ kind: 'list', items: listOf(lines.slice(start)) });
+    }
+    lines = [];
+    afterEnd = false;
+  };
+  for (const raw of md.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')) {
     const line = raw.trim();
     const heading = HEADING.exec(line);
     if (line === '') endParagraph();
     else if (BREAK.test(line)) {
       endParagraph();
+      afterEnd = false;
       blocks.push({ kind: 'break', text: '' });
     } else if (heading) {
       endParagraph();
+      afterEnd = false;
       const level = heading[1].length;
       // Deeper headings than ## have no structural meaning here: keep their text.
       blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'p', text: heading[2].trim() });
-    } else lines.push(line);
+    } else if ((line === LIST_END || line === LIST_START) && !lines.length) {
+      // HTML comments a reader does not show: no text. The end marker the Markdown export writes
+      // between two lists of one kind keeps them two lists.
+      afterEnd = line === LIST_END && blocks[blocks.length - 1]?.kind === 'list';
+    } else lines.push(raw.replace(/[ \t]+$/, ''));
   }
   endParagraph();
   return blocks;
@@ -62,5 +137,5 @@ export function markdownToBlocks(md: string): Block[] {
 export function textToBlocks(text: string): Block[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const hasBlankLine = lines.some((l, i) => l.trim() === '' && i > 0 && i < lines.length - 1);
-  return markdownToBlocks(hasBlankLine ? text : lines.join('\n\n'));
+  return markdownToBlocks(hasBlankLine ? text : lines.join('\n\n'), { lists: false });
 }

@@ -1,0 +1,132 @@
+import { describe, it, expect } from 'vitest';
+import { markdownToBlocks, textToBlocks } from './importMarkdown';
+import { splitManuscript } from './splitManuscript';
+import { guardBody } from '../export/markdown';
+import { mdToDoc } from '../editor/markdown';
+
+const item = (level: 0 | 1 | 2, ordered: boolean, md: string) => ({ level, ordered, md });
+/** The one scene body a Markdown file with no headings imports as. */
+const body = (md: string) => splitManuscript(markdownToBlocks(md))[0]!.scenes[0]!.body;
+
+describe('markdownToBlocks: lists', () => {
+  it('reads a block of item lines as a list', () => {
+    expect(markdownToBlocks('Intro\n\n- a\n  - b\n- c\n\nAfter')).toEqual([
+      { kind: 'p', text: 'Intro' },
+      { kind: 'list', items: [item(0, false, 'a'), item(1, false, 'b'), item(0, false, 'c')] },
+      { kind: 'p', text: 'After' },
+    ]);
+  });
+
+  it('reads a file from another program', () => {
+    expect(markdownToBlocks('Intro\r\n* a\r\n\t1) b\r\n\t2) c\r\n+ d\r\n\r\nAfter')).toEqual([
+      { kind: 'p', text: 'Intro' },
+      { kind: 'list', items: [item(0, false, 'a'), item(1, true, 'b'), item(1, true, 'c'), item(0, false, 'd')] },
+      { kind: 'p', text: 'After' },
+    ]);
+  });
+
+  it('a lone "- x" paragraph and items with blank lines between stay paragraphs', () => {
+    expect(markdownToBlocks('- a\n\n- b')).toEqual([
+      { kind: 'p', text: '- a' },
+      { kind: 'p', text: '- b' },
+    ]);
+    // One item line inside a paragraph is part of it (dash dialogue).
+    expect(markdownToBlocks('He said\n- yes\nand left.')).toEqual([{ kind: 'p', text: 'He said - yes and left.' }]);
+  });
+
+  it('a fourth level arrives at the third; a line that is not an item goes on the item before it', () => {
+    expect(markdownToBlocks('1. a\n    - b\n        - c\n            - d\n    more of d\n2. e')).toEqual([
+      { kind: 'list', items: [item(0, true, 'a'), item(1, false, 'b'), item(2, false, 'c'), item(2, false, 'd more of d'), item(0, true, 'e')] },
+    ]);
+  });
+
+  it('an item that comes back out part of the way stays under the item before it', () => {
+    expect(markdownToBlocks('- a\n   - b\n  - c\n- d')).toEqual([
+      { kind: 'list', items: [item(0, false, 'a'), item(1, false, 'b'), item(1, false, 'c'), item(0, false, 'd')] },
+    ]);
+  });
+
+  it('rewrites a paragraph with markers through the lenient reader, and passes every other through', () => {
+    expect(markdownToBlocks('**~~x~~** _y_')).toEqual([{ kind: 'p', text: '~~**x**~~ *y*' }]);
+    expect(markdownToBlocks('_y_')).toEqual([{ kind: 'p', text: '_y_' }]);
+    expect(markdownToBlocks('- **~~x~~**\n- <u>y</u>')).toEqual([{ kind: 'list', items: [item(0, false, '~~**x**~~'), item(0, false, '<u>y</u>')] }]);
+  });
+
+  it('a .txt file never makes a list', () => {
+    expect(textToBlocks('- a\n- b\n\nc')).toEqual([
+      { kind: 'p', text: '- a - b' },
+      { kind: 'p', text: 'c' },
+    ]);
+    expect(textToBlocks('- a\n- b\n1. c')).toEqual([
+      { kind: 'p', text: '- a' },
+      { kind: 'p', text: '- b' },
+      { kind: 'p', text: '1. c' },
+    ]);
+  });
+
+  it('two lists of one kind kept apart by the end marker stay two; the marker is not text', () => {
+    const blocks = markdownToBlocks('- a\n- b\n\n<!-- end list -->\n\n- c\n- d');
+    expect(blocks).toEqual([
+      { kind: 'list', items: [item(0, false, 'a'), item(0, false, 'b')] },
+      { kind: 'list', items: [item(0, false, 'c'), item(0, false, 'd')] },
+    ]);
+    expect(body('- a\n- b\n\n<!-- end list -->\n\n- c\n- d')).toBe('<!-- list -->\n\n- a\n\n- b\n\n<!-- list -->\n\n- c\n\n- d');
+    // A list of one item after the marker is still a list: the marker says so.
+    expect(markdownToBlocks('1. a\n2. b\n\n<!-- end list -->\n\n1. c')[1]).toEqual({ kind: 'list', items: [item(0, true, 'c')] });
+    // Anywhere else too, the marker lines are HTML comments a reader does not show: no text.
+    expect(markdownToBlocks('x\n\n<!-- end list -->\n\n<!-- list -->\n\ny')).toEqual([
+      { kind: 'p', text: 'x' },
+      { kind: 'p', text: 'y' },
+    ]);
+  });
+
+  it('an item written "&nbsp;" is an empty item', () => {
+    expect(markdownToBlocks('- a\n- &nbsp;\n    - b')).toEqual([{ kind: 'list', items: [item(0, false, 'a'), item(0, false, ''), item(1, false, 'b')] }]);
+  });
+
+  it('a list marker line in the file never starts a list in the stored body', () => {
+    expect(body('<!-- list -->\n\n- a')).toBe('- a');
+    expect(mdToDoc(body('<!-- list -->\n\n- a')).content!.map((n) => n.type)).toEqual(['paragraph']);
+  });
+
+  it('a list of exactly one item reads as a paragraph (a lone "- x" stays text; known limit)', () => {
+    expect(markdownToBlocks('Intro\n\n- a\n\nAfter')).toEqual([
+      { kind: 'p', text: 'Intro' },
+      { kind: 'p', text: '- a' },
+      { kind: 'p', text: 'After' },
+    ]);
+  });
+
+  it('an item holding U+2028 or U+2029 keeps its words; <s> in an item is strike-through', () => {
+    expect(markdownToBlocks('- alpha\u2028beta\n- gamma\u2029delta\n- <s>x</s>')).toEqual([
+      { kind: 'list', items: [item(0, false, 'alpha\u2028beta'), item(0, false, 'gamma\u2029delta'), item(0, false, '~~x~~')] },
+    ]);
+  });
+});
+
+describe('Markdown export, then import, gives the stored body back', () => {
+  it('nested lists, two lists of one kind that meet, an empty item, strike and underline', () => {
+    const stored = [
+      'Before the list, ~~struck~~ and <u>underlined</u>.',
+      '<!-- list -->',
+      '- Aldar, the smith',
+      '    1. his hammer, **Dawn**',
+      '        - ~~old~~ debts',
+      '    2. <u>his</u> forge',
+      '-',
+      '- Brea, a~~"b"~~',
+      '<!-- list -->',
+      '- Second list',
+      '- of the same kind',
+      'Between.',
+      '<!-- list -->',
+      '1. one',
+      '2. two',
+    ].join('\n\n');
+    const exported = guardBody(stored);
+    expect(exported).toContain('<!-- end list -->');
+    expect(exported).toContain('- &nbsp;');
+    expect(exported).toContain('<s>"b"</s>');
+    expect(body(exported)).toBe(stored);
+  });
+});

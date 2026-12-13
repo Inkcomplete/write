@@ -3,7 +3,13 @@ import { readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
 import { docxToBlocks, htmlToBlocks } from './importDocx';
 import { mdToDoc } from '../editor/markdown';
-import { splitManuscript } from './splitManuscript';
+import { splitManuscript, type Block } from './splitManuscript';
+import { buildManuscript, type ManuscriptInput } from '../export/manuscript';
+import { buildDocx } from '../export/docx';
+import { createManifest } from '../project/manifest';
+
+/** A block's text (a list has none). */
+const textOf = (b: Block | undefined) => (b && 'text' in b ? b.text : undefined);
 
 function load(): ArrayBuffer {
   const buf = readFileSync('src/io/fixtures/sample.docx');
@@ -14,19 +20,19 @@ describe('docxToBlocks', () => {
   it('headings, italic and bold survive; dropped items are counted', async () => {
     const { blocks, dropped } = await docxToBlocks(load());
     expect(blocks[0]).toEqual({ kind: 'h1', text: 'One' });
-    expect(blocks[1].text).toContain('*italic*');
-    expect(blocks[1].text).toContain('**bold**');
+    expect(textOf(blocks[1])).toContain('*italic*');
+    expect(textOf(blocks[1])).toContain('**bold**');
     expect(dropped).toEqual({ comments: 1, trackedChanges: 1, footnotes: 1, images: 1 });
   });
   it('escapes literal Markdown characters', async () => {
     const { blocks } = await docxToBlocks(load());
-    expect(blocks[1].text).toContain('2\\*3 and a\\_b.');
+    expect(textOf(blocks[1])).toContain('2\\*3 and a\\_b.');
   });
   it('maps Heading 2, Title and Heading 3, and breaks', async () => {
     const { blocks } = await docxToBlocks(load());
-    expect(blocks.map((b) => [b.kind, b.text])).toEqual([
+    expect(blocks.map((b) => [b.kind, textOf(b)])).toEqual([
       ['h1', 'One'],
-      ['p', blocks[1].text],
+      ['p', textOf(blocks[1])],
       ['h2', 'Dawn'],
       ['p', 'Second scene text.'],
       ['break', ''],
@@ -38,7 +44,7 @@ describe('docxToBlocks', () => {
   });
   it('never leaks comment, footnote, image text or data URIs', async () => {
     const { blocks } = await docxToBlocks(load());
-    const all = blocks.map((b) => b.text).join('\n');
+    const all = blocks.map(textOf).join('\n');
     expect(all).not.toMatch(/COMMENT TEXT|FOOTNOTE TEXT|ALT TEXT|data:|<img|Noted\s*\d/);
     expect(all).toContain('Noted.');
     expect(all).toContain('Inserted.');
@@ -52,7 +58,7 @@ describe('docxToBlocks', () => {
 
 describe('inline emphasis survives the editor parser', () => {
   const B = { type: 'bold' }, I = { type: 'italic' };
-  const parse = (html: string) => mdToDoc(htmlToBlocks(`<p>${html}</p>`)[0].text).content![0].content;
+  const parse = (html: string) => mdToDoc(textOf(htmlToBlocks(`<p>${html}</p>`)[0])!).content![0].content;
 
   it('bold-italic directly followed by italic', () => {
     expect(parse('<strong><em>a</em></strong><em>b</em>')).toEqual([
@@ -89,7 +95,7 @@ describe('the importer’s escapes (step 7; preflight F43, step 6b M1)', () => {
   it('a Word paragraph in the exact shape of a picture line is written with \\! and stays text in the editor', () => {
     const [block] = htmlToBlocks('<p>![A heron](images/abcdefghijkl.jpg "At dawn")</p>');
     expect(block).toEqual({ kind: 'p', text: '\\![A heron](images/abcdefghijkl.jpg "At dawn")' });
-    const doc = mdToDoc(block!.text);
+    const doc = mdToDoc(textOf(block)!);
     expect(doc.content!.map((n) => n.type)).toEqual(['paragraph']);
     expect(doc.content![0]!.content!.map((n) => n.text).join('')).toBe('![A heron](images/abcdefghijkl.jpg "At dawn")');
   });
@@ -103,5 +109,60 @@ describe('the importer’s escapes (step 7; preflight F43, step 6b M1)', () => {
     expect(title('**Bold** and *it*')).toBe('Bold and it');
     expect(title('\\#\\# hash')).toBe('## hash');
     expect(title('  ')).toBe('Untitled');
+  });
+});
+
+describe('lists, strike-through and underline', () => {
+  const item = (level: 0 | 1 | 2, ordered: boolean, md: string) => ({ level, ordered, md });
+
+  it('keeps lists, with nesting and kind', () => {
+    expect(htmlToBlocks('<ul><li>a<ol><li>b</li></ol></li><li><strong>c</strong></li></ul><p>d</p>')).toEqual([
+      { kind: 'list', items: [item(0, false, 'a'), item(1, true, 'b'), item(0, false, '**c**')] },
+      { kind: 'p', text: 'd' },
+    ]);
+  });
+
+  it('keeps strike-through and underline', () => {
+    expect(htmlToBlocks('<p><s>a</s> <u>b</u></p>')).toEqual([{ kind: 'p', text: '~~a~~ <u>b</u>' }]);
+    expect(htmlToBlocks('<p><del>a</del><strike>b</strike></p>')).toEqual([{ kind: 'p', text: '~~ab~~' }]);
+    expect(htmlToBlocks('<ul><li><u>x</u> y</li></ul>')).toEqual([{ kind: 'list', items: [item(0, false, '<u>x</u> y')] }]);
+  });
+
+  it('a fourth level arrives at the third; footnote lists are still removed', () => {
+    const html =
+      '<ul><li>a<ul><li>b<ul><li>c<ul><li>d</li></ul></li></ul></li></ul></li></ul>' +
+      '<p>Text<sup><a href="#footnote-1" id="footnote-ref-1">[1]</a></sup></p>' +
+      '<ol><li id="footnote-1"><p>FOOTNOTE <a href="#footnote-ref-1">↑</a></p></li></ol>';
+    expect(htmlToBlocks(html)).toEqual([
+      { kind: 'list', items: [item(0, false, 'a'), item(1, false, 'b'), item(2, false, 'c'), item(2, false, 'd')] },
+      { kind: 'p', text: 'Text' },
+    ]);
+  });
+
+  it('an item of several paragraphs gives one item per paragraph; an empty item is left out', () => {
+    expect(htmlToBlocks('<ol><li><p>one</p><p>two</p></li><li></li><li>three</li></ol>')).toEqual([
+      { kind: 'list', items: [item(0, true, 'one'), item(0, true, 'two'), item(0, true, 'three')] },
+    ]);
+  });
+
+  it('two lists of one kind that meet stay two; nested lists of one kind in an item join', () => {
+    const blocks = htmlToBlocks('<ul><li>a<ul><li>b</li></ul><ul><li>c</li></ul></li></ul><ul><li>d</li></ul>');
+    expect(blocks).toEqual([
+      { kind: 'list', items: [item(0, false, 'a'), item(1, false, 'b'), item(1, false, 'c')] },
+      { kind: 'list', items: [item(0, false, 'd')] },
+    ]);
+    expect(splitManuscript(blocks)[0]!.scenes[0]!.body).toBe('<!-- list -->\n\n- a\n\n    - b\n\n    - c\n\n<!-- list -->\n\n- d');
+  });
+
+  it('a Word file from the Word export keeps its lists, strike-through and underline', async () => {
+    const body = 'Intro ~~gone~~ and <u>kept</u>.\n\n<!-- list -->\n\n- a\n\n    1. b\n\n    2. ~~c~~\n\n- <u>d</u>\n\nAfter.';
+    const input: ManuscriptInput = {
+      manifest: { ...createManifest('Book', 'novel'), binder: [{ id: 's', type: 'scene' }] },
+      index: [{ id: 's', page: 'text' }],
+      scenes: [{ meta: { id: 's', title: 'S', synopsis: '', status: 'first-draft', pov: '', place: '', wordTarget: null, updated: '2026-12-07T00:00:00.000Z', facts: [], factsEdited: [] }, body }],
+    };
+    const docx = buildDocx(buildManuscript(input, { sceneTitles: false, titleBlock: false }), { paper: 'a4', title: 'Book' });
+    const { blocks } = await docxToBlocks(docx.buffer.slice(docx.byteOffset, docx.byteOffset + docx.byteLength) as ArrayBuffer);
+    expect(splitManuscript(blocks)[0]!.scenes[0]!.body).toBe(body);
   });
 });
