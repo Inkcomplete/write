@@ -3,12 +3,38 @@ import type { Block } from './splitManuscript';
 const BREAK = /^(\*\*\*|\* \* \*|---|___|#)$/;
 const HEADING = /^(#{1,6})[ \t]+(.*)$/;
 
-/** Reads Markdown into blocks. Paragraph text is passed through as inline Markdown. */
+/**
+ * `<s>…</s>` (strike-through as HTML; the Markdown export writes it where a GFM reader would not
+ * read `~~`) as the editor's `~~…~~`. An escaped `\<s>` stays text.
+ */
+function strikeTags(text: string): string {
+  if (!text.includes('<s>')) return text;
+  // Where the unescaped tags are (a backslash escapes the character after it).
+  const tags: { at: number; open: boolean }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text.startsWith('<s>', i)) tags.push({ at: i, open: true });
+    else if (text.startsWith('</s>', i)) tags.push({ at: i, open: false });
+  }
+  let out = '';
+  let from = 0;
+  for (let k = 0; k + 1 < tags.length; k++) {
+    const [a, b] = [tags[k]!, tags[k + 1]!];
+    // An opening tag before a character that is not a space, a closing one after one.
+    if (!a.open || b.open || /[ \t]/.test(text[a.at + 3] ?? ' ') || /[ \t]/.test(text[b.at - 1]!) || b.at === a.at + 3) continue;
+    out += `${text.slice(from, a.at)}~~${text.slice(a.at + 3, b.at)}~~`;
+    from = b.at + 4;
+    k++;
+  }
+  return out + text.slice(from);
+}
+
+/** Reads Markdown into blocks. Paragraph text is passed through as inline Markdown, `<s>` read as `~~`. */
 export function markdownToBlocks(md: string): Block[] {
   const blocks: Block[] = [];
   let lines: string[] = [];
   const endParagraph = () => {
-    if (lines.length) blocks.push({ kind: 'p', text: lines.join(' ') });
+    if (lines.length) blocks.push({ kind: 'p', text: strikeTags(lines.join(' ')) });
     lines = [];
   };
   for (const raw of md.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n')) {
