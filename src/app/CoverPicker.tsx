@@ -75,6 +75,35 @@ export function CoverPicker({ projectId, title, onDone }: { projectId: string; t
   const [cover, setCover] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // A picture of the book being looked at large, before it is taken as the cover or not.
+  const [viewing, setViewing] = useState<{ p: BookPicture; url: string } | null>(null);
+  const [large, setLarge] = useState<string | null>(null);
+  const viewed = viewing?.p.picture.id;
+  useEffect(() => {
+    if (!viewed) return;
+    let live = true;
+    let made: string | null = null;
+    getStore()
+      .readPicture(projectId, viewed)
+      .then(({ bytes, picture }) => {
+        if (!live) return;
+        made = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: picture.ext === 'png' ? 'image/png' : 'image/jpeg' }));
+        setLarge(made);
+      })
+      // The small copy stays shown.
+      .catch((e: unknown) => console.error(e));
+    return () => {
+      live = false;
+      setLarge(null);
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [projectId, viewed]);
+  const back = () => {
+    const id = viewed;
+    setViewing(null);
+    setProblem(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-cover-choice="${id}"]`)?.focus());
+  };
   const stillOpen = useRef(true);
   useEffect(
     () => () => {
@@ -145,6 +174,35 @@ export function CoverPicker({ projectId, title, onDone }: { projectId: string; t
       await store.setCover(projectId, p.picture.id);
     });
 
+  if (viewing) {
+    const name = viewing.p.picture.description || NO_DESCRIPTION_NAME;
+    const isCover = cover === viewing.p.picture.id;
+    return (
+      <Modal labelledBy={titleId} onClose={onDone} className="dialog picture-dialog cover-large">
+        <h2 id={titleId}>Cover</h2>
+        <figure>
+          <img src={large ?? viewing.url} alt={name} />
+          <figcaption>{isCover ? `${name}. This is the cover now.` : name}</figcaption>
+        </figure>
+        {problem && (
+          <p role="alert" className="error">
+            {problem}
+          </p>
+        )}
+        <div className="dialog-actions">
+          {!isCover && (
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void fromBook(viewing.p)}>
+              Use as cover
+            </button>
+          )}
+          <button type="button" autoFocus onClick={back}>
+            Back
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+
   return (
     <Modal labelledBy={titleId} onClose={onDone} className="dialog picture-dialog">
       <h2 id={titleId}>Cover</h2>
@@ -176,8 +234,9 @@ export function CoverPicker({ projectId, title, onDone }: { projectId: string; t
                   type="button"
                   disabled={busy}
                   aria-pressed={cover === p.picture.id}
+                  data-cover-choice={p.picture.id}
                   aria-label={p.picture.description || NO_DESCRIPTION_NAME}
-                  onClick={() => void fromBook(p)}
+                  onClick={() => setViewing({ p, url })}
                 >
                   <img src={url} alt="" />
                 </button>

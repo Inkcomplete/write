@@ -101,13 +101,27 @@ describe('the cover picker', () => {
     await openBook();
     await user.click(await binder().findByRole('button', { name: 'Add a cover' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Cover' }));
+    // The small picture opens it large first; nothing is changed yet.
     await user.click(await dialog.findByRole('button', { name: 'A heron' }));
+    expect(await dialog.findByRole('img', { name: 'A heron' })).toBeVisible();
+    expect(setCover).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Back' }));
+    const small = await dialog.findByRole('button', { name: 'A heron' });
+    await waitFor(() => expect(small).toHaveFocus());
+    await user.click(small);
+    await user.click(await dialog.findByRole('button', { name: 'Use as cover' }));
     await waitFor(() => expect(setCover).toHaveBeenCalledWith(pid, p.id));
     await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(useProject.getState().manifest?.cover).toBe(p.id));
     const changed = await binder().findByRole('button', { name: 'Cover of The Salt Road. Change the cover' });
     await waitFor(() => expect(changed).toHaveFocus());
+    // The picture that is the cover opens large too, with nothing to choose.
+    await user.click(changed);
+    const again = within(screen.getByRole('dialog', { name: 'Cover' }));
+    await user.click(await again.findByRole('button', { name: 'A heron' }));
+    expect(await again.findByText('A heron. This is the cover now.')).toBeVisible();
+    expect(again.queryByRole('button', { name: 'Use as cover' })).toBeNull();
   });
 
   it('a new file becomes the cover (scaled as a cover); No cover leaves the book without one', async () => {

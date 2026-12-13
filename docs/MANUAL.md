@@ -1309,7 +1309,7 @@ A picture whose line names a picture the book does not hold shows an empty frame
 
 ## 40. The cover and the Pictures page
 
-**The cover.** In the binder, under the story bible, choose **Add a cover**. A window, **Cover**, offers **Choose a file** or one of the **Pictures in this book**. A cover from a file is described "Cover of *your book's title*". Once a book has a cover, a small picture of it takes the button's place; choose it to change the cover, or choose **No cover** in the window to have none. The cover also shows at the start of the book's row on the home screen. It can be the first page of a Word export (section 37). If it cannot be changed, the window says "Could not change the cover. Try again."
+**The cover.** In the binder, under the story bible, choose **Add a cover**. A window, **Cover**, offers **Choose a file** or one of the **Pictures in this book**. Choose one of those small pictures to see it large; then **Use as cover** takes it, and **Back** returns to the others. A cover from a file is described "Cover of *your book's title*". Once a book has a cover, a small picture of it takes the button's place; choose it to change the cover, or choose **No cover** in the window to have none. The cover also shows at the start of the book's row on the home screen. It can be the first page of a Word export (section 37). If it cannot be changed, the window says "Could not change the cover. Try again."
 
 **The Pictures page.** Beside the cover, **Pictures** (with the number of pictures, for example **Pictures (3)**) opens a page listing every picture in the book, with a line such as "3 pictures · 147 kB". With none, it says "No pictures yet. Add cover art or pictures for your scenes."
 

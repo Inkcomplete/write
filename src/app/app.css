@@ -1784,6 +1784,10 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .picture-uses { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .cover-choices ul { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
 .cover-choices button { aspect-ratio: 2 / 3; }
+.picture-dialog.cover-large { max-width: 720px; }
+.cover-large figure { margin: 0 0 12px; text-align: center; }
+.cover-large img { display: block; margin: 0 auto; max-width: 100%; max-height: calc(100dvh - 220px); object-fit: contain; border-radius: var(--radius-sm); }
+.cover-large figcaption { margin-top: 8px; font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .picture-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
