@@ -69,7 +69,14 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   // What Claude reads of the boards (Task 9): said only once a key is saved.
   const settings = useSettings();
   const { state: vault } = useVault();
-  const why = settings.perBook[projectId]?.assistantOff ? 'book-off' : settings.assistant.worldRules === 'on' ? 'on' : 'switch-off';
+  const loaded = useWorld((s) => s.loaded);
+  const why = settings.perBook[projectId]?.assistantOff
+    ? 'book-off'
+    : settings.assistant.worldRules !== 'on'
+      ? 'switch-off'
+      : loaded === 'failed'
+        ? 'unreadable'
+        : 'on';
   const rules = useMemo(() => (why === 'on' ? buildWorldRules(world) : null), [why, world]);
   const leftOut = useMemo(() => new Set(rules?.leftOut.map((c) => c.cardId) ?? []), [rules]);
 
@@ -276,7 +283,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
             </div>
           )}
         </div>
-        {vault !== 'none' && <p className="world-claude">{worldReadsText(rules, why)}</p>}
+        {vault !== 'none' && (loaded !== 'loading' || why !== 'on') && <p className="world-claude">{worldReadsText(rules, why)}</p>}
         {notices.map((n) => (
           <p key={n} className="world-notice">
             {n}

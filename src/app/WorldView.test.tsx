@@ -176,6 +176,19 @@ describe('what Claude reads (Task 9)', () => {
     expect(within(outline).getAllByText('Not sent to Claude: over the limit')).toHaveLength(1);
   });
 
+  it('a world that could not be read says so, not that no card is settled', async () => {
+    await keySaved();
+    await settings({ assistant: { worldRules: 'on' } });
+    await board([{ title: 'Devourers', body: 'x', state: 'settled' }]);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const read = vi.spyOn(store, 'worldFiles').mockRejectedValue(new Error('disk gone'));
+    await openWorld();
+    expect(await screen.findByText('Claude cannot read your boards just now.')).toBeVisible();
+    expect(screen.queryByText('Claude reads nothing yet: no card is marked Settled.')).toBeNull();
+    read.mockRestore();
+    quiet.mockRestore();
+  });
+
   it('none settled', async () => {
     await keySaved();
     await settings({ assistant: { worldRules: 'on' } });

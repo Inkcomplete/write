@@ -9,7 +9,7 @@ import { buildWorldRules, type WorldRules } from '../assistant/worldRules';
 import { buildCardAsk, type CardAskRequest } from '../assistant/worldAsk';
 import { setWorldNotice } from '../assistant/assistantStore';
 import { getVault } from '../vault/vault';
-import { useWorld } from './useWorld';
+import { readyWorld } from './useWorld';
 import { pendingCardSaveFor } from './autosave';
 import { plural } from './format';
 import type { World } from '../world/model';
@@ -105,8 +105,8 @@ export async function loadWorldRules(projectId: string): Promise<WorldRules | nu
   if ((await getVault()).state === 'none') return null;
   const settings = getSettings();
   if (settings.perBook[projectId]?.assistantOff || settings.assistant.worldRules !== 'on') return null;
-  const { projectId: loaded, world } = useWorld.getState();
-  if (loaded !== projectId) return null;
+  const world = await readyWorld(projectId);
+  if (!world) return null;
   return buildWorldRules(withUnsaved(projectId, world));
 }
 
@@ -117,15 +117,15 @@ export type CardAskBlock = 'no-key' | 'switch-off' | 'book-off';
  * A question about a card of the open book (Rule the World, Task 10), or why it cannot be asked.
  * Nothing is read unless a key is saved, "Questions about your world" is on and the book's
  * assistant is on. The world is read fresh, the latest typed title and text of each card first.
- * Null when the card is not live, or the book's world is not the one loaded.
+ * Null when the card is not live, or the book's world is not loaded or could not be read.
  */
 export async function loadCardAsk(projectId: string, cardId: string, question: string): Promise<CardAskRequest | CardAskBlock | null> {
   if ((await getVault()).state === 'none') return 'no-key';
   const settings = getSettings();
   if (settings.assistant.worldAsk !== 'on') return 'switch-off';
   if (settings.perBook[projectId]?.assistantOff) return 'book-off';
-  const { projectId: loaded, world } = useWorld.getState();
-  if (loaded !== projectId) return null;
+  const world = await readyWorld(projectId);
+  if (!world) return null;
   return buildCardAsk(withUnsaved(projectId, world), cardId, question);
 }
 

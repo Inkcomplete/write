@@ -24,6 +24,11 @@ export interface WorldState {
   /** The book whose world this is; null when no book is open. */
   projectId: string | null;
   world: World;
+  /**
+   * Whether `world` is the book's: `loading` until its first read is done (the empty world shown
+   * meanwhile is not the book's), `ready` once read, `failed` when that first read failed.
+   */
+  loaded: 'loading' | 'ready' | 'failed';
   /** The card open in the side panel, and its text as last read (null while it is read). */
   openCardId: string | null;
   card: OpenCard | null;
@@ -52,12 +57,15 @@ const EMPTY: World = buildWorld([]);
 const initial = {
   projectId: null,
   world: EMPTY,
+  loaded: 'loading' as const,
   openCardId: null,
   card: null,
   cardMissing: null,
 };
 
 let loadToken = 0;
+/** The latest read of the world, for readyWorld to wait on. */
+let latestLoad: Promise<void> = Promise.resolve();
 let openToken = 0;
 
 const sameCard = (a: OpenCard | null, b: OpenCard) => !!a && a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
@@ -71,13 +79,19 @@ export const useWorld: UseBoundStore<StoreApi<WorldState>> = create<WorldState>(
       openToken++;
       set({ ...initial, projectId });
     }
-    try {
-      const files = await getStore().worldFiles(projectId);
-      if (token !== loadToken || get().projectId !== projectId) return;
-      set({ world: buildWorld(files) });
-    } catch (e) {
-      console.error(e);
-    }
+    const read = (async () => {
+      try {
+        const files = await getStore().worldFiles(projectId);
+        if (token !== loadToken || get().projectId !== projectId) return;
+        set({ world: buildWorld(files), loaded: 'ready' });
+      } catch (e) {
+        console.error(e);
+        // A failed read again keeps a world already read; a first one says the world is not known.
+        if (token === loadToken && get().projectId === projectId && get().loaded !== 'ready') set({ loaded: 'failed' });
+      }
+    })();
+    latestLoad = read;
+    return read;
   };
 
   const isOpen = (projectId: string, id: string) => get().projectId === projectId && get().openCardId === id;
@@ -148,6 +162,21 @@ export const useWorld: UseBoundStore<StoreApi<WorldState>> = create<WorldState>(
     },
   };
 });
+
+/**
+ * The book's world once it has been read, waiting for a read in flight; null when another book is
+ * loaded or the world could not be read. What is sent to Claude is read from this, never from the
+ * empty world shown while the book's is read.
+ */
+export async function readyWorld(projectId: string): Promise<World | null> {
+  for (let tries = 0; tries < 10; tries++) {
+    const s = useWorld.getState();
+    if (s.projectId !== projectId || s.loaded === 'failed') return null;
+    if (s.loaded === 'ready') return s.world;
+    await latestLoad;
+  }
+  return null;
+}
 
 /** Forgets the open book's world (the book is closed). */
 export function resetWorld(): void {

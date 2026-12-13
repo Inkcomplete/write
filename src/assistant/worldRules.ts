@@ -107,9 +107,10 @@ const about = (tokens: number): string => n(Math.max(100, Math.round(tokens / 10
 /**
  * What the world view says Claude reads. `why`: `on` (the switch and the book's assistant are on),
  * `switch-off` ("Check against the world’s rules" is off), `book-off` (the assistant is off for
- * this book).
+ * this book), `unreadable` (the world's files could not be read).
  */
-export function worldReadsText(rules: WorldRules | null, why: 'on' | 'switch-off' | 'book-off'): string {
+export function worldReadsText(rules: WorldRules | null, why: 'on' | 'switch-off' | 'book-off' | 'unreadable'): string {
+  if (why === 'unreadable') return 'Claude cannot read your boards just now.';
   if (why === 'book-off') return 'Claude reads nothing from your boards: the assistant is off for this book.';
   if (why === 'switch-off') return 'Claude reads nothing from your boards. To change that, switch on “Check against the world’s rules” in Settings.';
   if (!rules) return 'Claude reads nothing yet: no card is marked Settled.';

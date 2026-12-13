@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, waitFor } from '@testing-library/react';
 import { addScene, findEditor, freshStore, openApp } from './testing';
 import { useProject } from './useProject';
-import { useWorld } from './useWorld';
+import { resetWorld, useWorld } from './useWorld';
 import { flushPendingSave, scheduleSave } from './autosave';
-import { askContext, bookContext, loadWorldRules, wholeBookInput } from './bookContext';
+import { askContext, bookContext, loadCardAsk, loadWorldRules, wholeBookInput } from './bookContext';
 import { bookHref } from './router';
 import { estimateWholeBook } from '../assistant/context';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
@@ -97,6 +97,37 @@ describe('loadWorldRules', () => {
     expect(rules.block).not.toContain('They eat salt.');
     expect(rules.block).not.toContain('IDEA TEXT');
     await flushPendingSave();
+  });
+});
+
+describe('a world still loading, or that could not be read', () => {
+  it('the rules and a card question wait for a load in flight instead of reading the empty world', async () => {
+    await allOn();
+    await saveSettings({ assistant: { worldAsk: 'on' } });
+    resetWorld();
+    const loading = useWorld.getState().load(pid);
+    const [rules, ask] = await Promise.all([loadWorldRules(pid), loadCardAsk(pid, settledId, 'Why?')]);
+    await loading;
+    expect(rules?.rules.map((r) => r.title)).toEqual(['Devourers']);
+    expect(typeof ask === 'object' && ask?.sent.card).toBe('Devourers');
+  });
+
+  it('a world that could not be read sends nothing, and says it was not read', async () => {
+    await allOn();
+    await saveSettings({ assistant: { worldAsk: 'on' } });
+    resetWorld();
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'worldFiles').mockRejectedValueOnce(new Error('disk gone'));
+    const loading = useWorld.getState().load(pid);
+    expect(await loadWorldRules(pid)).toBeNull();
+    expect(await loadCardAsk(pid, settledId, 'Why?')).toBeNull();
+    await loading;
+    expect(useWorld.getState().loaded).toBe('failed');
+    // Read again later: it is real now.
+    await useWorld.getState().load(pid);
+    expect(useWorld.getState().loaded).toBe('ready');
+    expect((await loadWorldRules(pid))?.rules).toHaveLength(1);
+    quiet.mockRestore();
   });
 });
 
