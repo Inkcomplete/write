@@ -20,6 +20,7 @@ The app at `/write/` is not affected.
 - `robots.txt`: must sit at the root of the site to be read; it lets every crawler in, names the AI assistants' crawlers so there is no doubt about them, and points to both sitemaps.
 - `llms.txt`: a short plain-text summary of Inkcomplete with links, for AI assistants that look for one. Keep its facts in step with the page.
 - `sitemap.xml`: the root page. The app's pages are listed in `/write/sitemap.xml`, made by the app's build.
+- `BingSiteAuth.xml`, `google516f54b23cba5a13.html`: the files Bing and Google ask for to show the site is yours. Not secret; leave them in place.
 - `og.png`: the picture shown when the address is shared.
 - `write.jpg`, `corkboard.jpg`, `plot-grid.jpg`, `screenplay.jpg`: screenshots, made from `docs/screenshots/`.
 - `.nojekyll`: tells GitHub to publish the files as they are.
