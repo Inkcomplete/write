@@ -1,0 +1,27 @@
+# Inkcomplete
+
+> Inkcomplete is a free, open-source writing studio for novels and screenplays that runs in a web browser. There is no account, no server and no tracking; a book is kept in the writer's browser and, if they choose, in their own storage as plain text files.
+
+Facts:
+
+- Price: free. Licence: AGPL-3.0-only. No paid tier, no trial, no sign-up.
+- Runs in a current browser on any operating system, works offline once loaded, and can be installed like an app.
+- Covers the same kind of work as Scrivener, Atticus, Dabble or yWriter: binder, corkboard, plot grid, story bible, world building, goals, export. It is one person's project and is not affiliated with any of them.
+- Storage: the browser on the device, and optionally a folder on the computer, Google Drive, OneDrive or S3-compatible storage belonging to the writer. Nothing written is sent to the Inkcomplete project.
+- Export: Word (.docx), Markdown, EPUB, a typeset book interior as PDF, and a zip of plain text files. Screenplays: PDF, Final Draft and Fountain.
+- Import: Word, Markdown, plain text; Fountain for screenplays.
+- An assistant is built in but off by default. It uses the writer's own Claude API key, billed by Anthropic, and sends nothing until a feature is switched on.
+- Names of its parts: Make a Scene (corkboard), Plotris (plot grid), Rule the World (world building), Sideworld (story bible), Procrastinote (notes), Wordict (goals and progress).
+
+## Pages
+
+- [What Inkcomplete is](https://inkcomplete.github.io/): overview, screenshots and common questions
+- [The app](https://inkcomplete.github.io/write/): open it and start writing
+- [User manual](https://inkcomplete.github.io/write/manual/): every feature, step by step
+- [About](https://inkcomplete.github.io/write/about/): why it was built and by whom
+- [Privacy](https://inkcomplete.github.io/write/privacy.html): what is stored where, and what is never sent
+
+## Source
+
+- [Source code on GitHub](https://github.com/Inkcomplete/write)
+- [Feature list](https://github.com/Inkcomplete/write/blob/main/docs/FEATURES.md): what is available now and what is planned
