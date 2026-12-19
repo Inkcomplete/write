@@ -1,0 +1,103 @@
+// Two copies of one record of the storyline board (src/plot/records.ts), merged field by field.
+// A record is never sent to the Conflicts screen: what clashed is said in a sentence for "Needs
+// your attention" (`clashes`), and nothing written is thrown away (spec, Storage and sync):
+// - a name changed on both devices keeps the later one, and says so;
+// - a happening's title or text changed on both devices keeps both, or the longer when one holds
+//   the other (src/plot/textReg.ts), and says so;
+// - every other field is a register: the later wins (src/world/registers.ts);
+// - an item removed on one device and changed on the other comes back (src/plot/model.ts
+//   isRemoved), and says so.
+// Whichever device merges, in whichever order, the record ends up the same.
+import { mergeReg } from '../world/registers';
+import { isRemoved } from '../plot/model';
+import { mergeText, type TextClash } from '../plot/textReg';
+import type { ColumnRec, HappeningRec, PlotRecord, Reg, StorylineRec } from '../plot/types';
+
+/** Keys this version does not know, from both sides, this device's winning; undefined when there are none. */
+function mergeExtra(local: Record<string, unknown> | undefined, remote: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!local && !remote) return undefined;
+  const out = Object.fromEntries([...Object.entries(remote ?? {}), ...Object.entries(local ?? {})]);
+  return Object.keys(out).length ? out : undefined;
+}
+
+function withExtra<T extends { extra?: Record<string, unknown> }>(rec: T, extra: Record<string, unknown> | undefined): T {
+  const { extra: _dropped, ...rest } = rec;
+  return (extra ? { ...rest, extra } : rest) as T;
+}
+
+function mergeKeyed<T>(local: Record<string, Reg<T>>, remote: Record<string, Reg<T>>): Record<string, Reg<T>> {
+  const keys = [...new Set([...Object.keys(local), ...Object.keys(remote)])].sort();
+  return Object.fromEntries(
+    keys.map((k) => {
+      const [l, r] = [Object.hasOwn(local, k) ? local[k] : undefined, Object.hasOwn(remote, k) ? remote[k] : undefined];
+      return [k, l && r ? mergeReg(l, r) : (l ?? r)!];
+    }),
+  );
+}
+
+const WHAT = { column: 'Column', storyline: 'Storyline', happening: 'The happening' } as const;
+const nameOf = (r: PlotRecord): string => (r.kind === 'happening' ? r.value.title.v : r.value.name.v);
+
+/** The sentence for a name changed on both devices, or none. */
+function renamed(kind: 'column' | 'storyline', clash: TextClash, kept: string, a: string, b: string): string[] {
+  if (clash !== 'later') return [];
+  const other = kept === a ? b : a;
+  return [`A ${kind} was renamed on both devices, as “${kept}” and as “${other}”. It keeps “${kept}”.`];
+}
+
+/**
+ * `local` (this device's copy) merged with `remote` (the storage's), with a sentence for each thing
+ * that clashed. Both are read from one path, so they are of one kind and one id; should they not be
+ * (a caller's mistake), `local` is given back as it is. Neither argument is changed.
+ */
+export function mergePlotRecord(local: PlotRecord, remote: PlotRecord): { merged: PlotRecord; clashes: string[] } {
+  if (local.kind !== remote.kind || local.value.id !== remote.value.id) return { merged: local, clashes: [] };
+  const clashes: string[] = [];
+  let merged: PlotRecord;
+  if (local.kind === 'column') {
+    const [l, r] = [local.value, remote.value as ColumnRec];
+    const name = mergeText(l.name, r.name, null);
+    clashes.push(...renamed('column', name.clash, name.reg.v, l.name.v, r.name.v));
+    merged = { kind: 'column', value: withExtra<ColumnRec>({ id: l.id, name: name.reg, order: mergeReg(l.order, r.order), bin: mergeReg(l.bin, r.bin) }, mergeExtra(l.extra, r.extra)) };
+  } else if (local.kind === 'storyline') {
+    const [l, r] = [local.value, remote.value as StorylineRec];
+    const name = mergeText(l.name, r.name, null);
+    clashes.push(...renamed('storyline', name.clash, name.reg.v, l.name.v, r.name.v));
+    merged = {
+      kind: 'storyline',
+      value: withExtra<StorylineRec>(
+        { id: l.id, name: name.reg, colour: mergeReg(l.colour, r.colour), order: mergeReg(l.order, r.order), bin: mergeReg(l.bin, r.bin) },
+        mergeExtra(l.extra, r.extra),
+      ),
+    };
+  } else {
+    const [l, r] = [local.value, remote.value as HappeningRec];
+    const title = mergeText(l.title, r.title, ' / ');
+    const text = mergeText(l.text, r.text, '\n\n');
+    const value = withExtra<HappeningRec>(
+      {
+        id: l.id,
+        title: title.reg,
+        text: text.reg,
+        cell: mergeReg(l.cell, r.cell),
+        on: mergeKeyed(l.on, r.on),
+        home: mergeReg(l.home, r.home),
+        scene: mergeReg(l.scene, r.scene),
+        into: mergeReg(l.into, r.into),
+        bin: mergeReg(l.bin, r.bin),
+      },
+      mergeExtra(l.extra, r.extra),
+    );
+    const kinds = [title.clash, text.clash];
+    if (kinds.includes('both')) clashes.push(`The happening “${value.title.v}” was changed on both devices. It now holds both versions.`);
+    else if (kinds.includes('longer')) clashes.push(`The happening “${value.title.v}” was changed on both devices. The longer version is kept.`);
+    merged = { kind: 'happening', value };
+  }
+  // Removed on one side, and the other side's change brings it back.
+  if (merged.value.bin.v.gone && !isRemoved(merged)) {
+    const what = `${WHAT[merged.kind]} “${nameOf(merged)}”`;
+    if (isRemoved(local)) clashes.push(`${what} was removed on this device but changed on the other, so it was kept.`);
+    else if (isRemoved(remote)) clashes.push(`${what} was removed on the other device but changed on this one, so it was kept.`);
+  }
+  return { merged, clashes };
+}
