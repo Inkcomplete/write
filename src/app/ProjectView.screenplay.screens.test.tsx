@@ -51,11 +51,15 @@ describe('a screenplay on the shared screens', () => {
     expect((await store.readScene(pid, b)).meta.title).toBe('');
   });
 
-  it('Plotris rows use the heading, with the Untitled scene fallback', async () => {
-    const { pid } = await screenplay();
+  it('Plotris names linked scenes by the heading, with the Untitled scene fallback', async () => {
+    const { pid, a, b } = await screenplay();
+    const column = await store.addPlotColumn(pid, { name: 'Act one' });
+    const storyline = await store.addStoryline(pid, { name: 'Mara' });
+    await store.addHappening(pid, { columnId: column, storylineId: storyline, title: 'Rain', sceneId: a });
+    await store.addHappening(pid, { columnId: column, storylineId: storyline, title: 'Waits', sceneId: b });
     openApp(`#/p/${pid}/plot`);
     const heading = await screen.findByRole('link', { name: /INT\. DOCK - NIGHT/ });
-    expect(heading.closest('th')!.textContent).toMatch(/^1\s+INT\. DOCK - NIGHT/);
+    expect(heading).toHaveAttribute('href', bookHref(pid, a));
     expect(screen.getByRole('link', { name: /Untitled scene/ })).toBeVisible();
   });
 
@@ -116,7 +120,10 @@ describe('a novel on the same screens is unchanged', () => {
   });
 
   it('Plotris shows the title', async () => {
-    const { pid } = await novel();
+    const { pid, a } = await novel();
+    const column = await store.addPlotColumn(pid, { name: 'Part one' });
+    const storyline = await store.addStoryline(pid, { name: 'Debt' });
+    await store.addHappening(pid, { columnId: column, storylineId: storyline, title: 'Owes Kell', sceneId: a });
     openApp(`#/p/${pid}/plot`);
     expect(await screen.findByRole('link', { name: /Low water/ })).toBeVisible();
   });

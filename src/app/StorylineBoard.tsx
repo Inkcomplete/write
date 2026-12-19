@@ -36,7 +36,7 @@ import { usePlotrisGame } from './usePlotrisGame';
 import { useDismissOutside } from './useMenu';
 import { usePlot } from './usePlot';
 import { useNoteCounts } from './noteCounts';
-import { bookHref, navigate, notesHref, useRoute } from './router';
+import { navigate, notesHref, useRoute } from './router';
 import { dropEdit, keptEditFor, useKeptEdits } from './keptEdits';
 import { dropNote, useKeptNotes, type KeptNote } from './keptNotes';
 import { plural } from './format';
@@ -285,9 +285,9 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
       .filter((id) => live.has(id) && !pages.has(id))
       .map((id) => ({ id, name: onText({ kind: 'scene', id }, book) }));
   }, [manifest.binder, index, book]);
-  const sceneOf = (id: string | null) => {
+  const sceneName = (id: string | null): string | null => {
     if (!id || !index.some((e) => e.id === id) || findNode(manifest.binder, id)?.node.type !== 'scene') return null;
-    return { name: onText({ kind: 'scene', id }, book), href: bookHref(projectId, id) };
+    return onText({ kind: 'scene', id }, book);
   };
 
   const storylineName = (id: string) => plot.storylines.find((s) => s.id === id)?.name ?? '';
@@ -742,7 +742,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
                                   projectId={projectId}
                                   happening={h}
                                   storylines={namesOf(h)}
-                                  scene={sceneOf(h.sceneId)}
+                                  sceneName={sceneName(h.sceneId)}
                                   notes={counts.get(`happening:${hid}`) ?? 0}
                                   menuOpen={menu === `hap:${hid}`}
                                   editing={editing === hid}

@@ -9,6 +9,7 @@ import { useMenu } from './useMenu';
 import { PostItCount } from './PostItCount';
 import { dropEdit, keptEditFor, saveEdit, useKeptEdits, type KeptEdit } from './keptEdits';
 import { notSavedText } from './storylineWords';
+import { bookHref } from './router';
 import type { PlotHappening } from '../plot/model';
 import { MAX_HAPPENING_TEXT, MAX_HAPPENING_TITLE, type StorylineColour } from '../plot/types';
 
@@ -161,7 +162,7 @@ const HappeningCard = memo(function HappeningCard({
   projectId,
   happening,
   storylines,
-  scene,
+  sceneName,
   notes,
   menuOpen,
   editing,
@@ -178,8 +179,8 @@ const HappeningCard = memo(function HappeningCard({
   happening: PlotHappening;
   /** The names and colours of the storylines it is on, home first. */
   storylines: StorylineName[];
-  /** Its linked scene, when that scene is in the book: its name and address. */
-  scene: { name: string; href: string } | null;
+  /** The name of its linked scene, when that scene is in the book; null otherwise (no link shown). */
+  sceneName: string | null;
   notes: number;
   menuOpen: boolean;
   editing: boolean;
@@ -256,10 +257,10 @@ const HappeningCard = memo(function HappeningCard({
                 </span>
               ))}
             </p>
-            {scene && (
+            {sceneName !== null && h.sceneId && (
               <p className="sl-scene">
                 <span className="sr-only">Scene: </span>
-                <a href={scene.href}>{scene.name}</a>
+                <a href={bookHref(projectId, h.sceneId)}>{sceneName}</a>
               </p>
             )}
           </>
