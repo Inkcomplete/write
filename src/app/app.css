@@ -1248,6 +1248,7 @@ button.storage-info-more:hover:not(:disabled) { background: none; color: inherit
 .plot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .plot-hint, .plot-empty { color: var(--muted); }
 .sl-said { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 0; }
+.sl-said p { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .sl-said p:empty { display: none; }
 .sl-said button { min-height: 32px; padding: 0 12px; font-size: var(--text-sm); }
 .sl-scroll { position: relative; overflow: auto; max-height: max(420px, calc(100vh - 200px)); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-width: 100%; }
@@ -1267,7 +1268,9 @@ button.storage-info-more:hover:not(:disabled) { background: none; color: inherit
 .sl-cell { min-width: 230px; width: 230px; background: transparent; }
 .sl-cell.drop-target, .sl-col-head.drop-target, .sl-row-head.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .sl-head-top { display: flex; align-items: center; gap: 4px; }
-.sl-head-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sl-head-name { flex: 1; min-width: 0; overflow-wrap: break-word; }
+/* In a tall row the storyline's name and ⋯ stay in view below the column headings as the board scrolls. */
+.sl-row-head .sl-head-top { position: sticky; top: 68px; }
 .sl-head-top input { min-height: var(--control); font-size: var(--text-sm); min-width: 0; flex: 1; }
 .sl-handle { flex: none; min-width: 28px; min-height: var(--control); padding: 0; border: 0; background: transparent; color: var(--muted); cursor: grab; touch-action: none; }
 .sl-handle:hover { color: var(--fg); background: var(--hover); }
@@ -1344,6 +1347,10 @@ button.storage-info-more:hover:not(:disabled) { background: none; color: inherit
   .sl-corner, .sl-row-head { width: 120px; min-width: 120px; max-width: 120px; padding-left: 6px; padding-right: 6px; }
   .sl-row-head { font-size: var(--text-sm); }
   .sl-row-head .sl-handle { display: none; }
+  /* The name has the header's whole width, wrapping between words; its colour and ⋯ go below it. */
+  .sl-row-head .sl-head-top { flex-wrap: wrap; row-gap: 2px; }
+  .sl-row-head .sl-head-name { order: -1; flex: 1 0 100%; }
+  .sl-row-head .sl-menu-button { margin-left: auto; }
   .sl-col-head, .sl-cell { width: 200px; min-width: 200px; }
   .sl-card-title button, .sl-handle { scroll-margin-left: 130px; }
 }

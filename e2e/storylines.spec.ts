@@ -311,3 +311,34 @@ test('a note on a happening: counted on the card, found in Procrastinote, Go to 
   await expect(heading(page)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Leaves home', exact: true })).toBeFocused();
 });
+
+test.describe('in a narrow window', () => {
+  test.use({ viewport: { width: 380, height: 800 } });
+
+  test('a storyline’s name wraps between whole words, never letter by letter', async ({ page }) => {
+    await book(page, 'Narrow');
+    await openPlotris(page);
+    await addColumn(page, 'Opening');
+    await addStoryline(page, 'The stranger at the harbour');
+    await addStoryline(page, 'Lighthouse');
+    const names = page.locator('tbody th[data-storyline] .sl-head-name');
+    await expect(names).toHaveCount(2);
+    // Each word is on one line: a word split across lines has more than one box.
+    const split = await names.evaluateAll((els) =>
+      els.flatMap((el) => {
+        const text = el.firstChild!;
+        const out: string[] = [];
+        let at = 0;
+        for (const word of (text.textContent ?? '').split(' ')) {
+          const range = document.createRange();
+          range.setStart(text, at);
+          range.setEnd(text, at + word.length);
+          if (range.getClientRects().length > 1) out.push(word);
+          at += word.length + 1;
+        }
+        return out;
+      }),
+    );
+    expect(split).toEqual([]);
+  });
+});
