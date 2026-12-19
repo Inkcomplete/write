@@ -28,6 +28,13 @@ export interface PlotState {
    * has plot lines and no board. Call it when Plotris opens. Resolves whether it wrote. Never rejects.
    */
   carryOver(): Promise<boolean>;
+  /**
+   * The save-on-commit path for a happening's title or text: call it when the writer is done with
+   * the field (it loses focus, or Enter in the title), never on each key. Keep what is typed in the
+   * screen until then. Unchanged from what is shown: nothing written, no sync, false. Otherwise
+   * act(editHappening): true when saved, false when refused (see `failure`).
+   */
+  commitHappening(id: string, change: { title?: string; text?: string }): Promise<boolean>;
 }
 
 const EMPTY: Plot = buildPlot([]);
@@ -72,6 +79,12 @@ export const usePlot: UseBoundStore<StoreApi<PlotState>> = create<PlotState>()((
       }
       await load(projectId, true);
       return result;
+    },
+
+    async commitHappening(id, change) {
+      const now = get().plot.happenings.get(id);
+      if (now && (change.title === undefined || change.title === now.title) && (change.text === undefined || change.text === now.text)) return false;
+      return (await get().act((store, projectId) => store.editHappening(projectId, id, change))) === true;
     },
 
     async carryOver() {

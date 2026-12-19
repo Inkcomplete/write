@@ -127,6 +127,29 @@ describe('the storyline board through sync', () => {
     expect(await t.A.store.listConflicts(t.id)).toEqual([]);
   });
 
+  it('a device that never touched a happening takes the other device\'s copy, however many edits it had', async () => {
+    const t = await shared();
+    await settle(t);
+    for (let i = 1; i <= 40; i++) await t.A.store.editHappening(t.id, t.h, { text: `Draft ${i}: at dawn${'.'.repeat(i)}` });
+    await t.sync(t.A);
+    const r = await t.sync(t.B);
+    expect(r.clashes).toEqual([]);
+    expect((await plotOf(t.B.store, t.id)).happenings.get(t.h)?.text).toBe(`Draft 40: at dawn${'.'.repeat(40)}`);
+  });
+
+  it('a happening removed on both devices, one after an edit, stays removed and nothing is said', async () => {
+    const t = await shared();
+    await settle(t);
+    await t.A.store.editHappening(t.id, t.h, { title: 'Leaves home at last' });
+    await t.A.store.removeHappening(t.id, t.h);
+    await t.B.store.removeHappening(t.id, t.h);
+    const a = await t.sync(t.A);
+    const b = await t.sync(t.B);
+    expect([...a.clashes, ...b.clashes]).toEqual([]);
+    await settle(t);
+    for (const d of [t.A, t.B]) expect((await plotOf(d.store, t.id)).happenings.has(t.h)).toBe(false);
+  });
+
   it('a storyline removed on one device and renamed on the other comes back, and says so', async () => {
     const t = await shared();
     await t.A.store.removeStoryline(t.id, t.s);

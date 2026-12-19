@@ -64,6 +64,23 @@ describe('usePlot', () => {
     expect(p().failure).toBeNull();
   });
 
+  it('commitHappening saves a title or text once, when the writer is done with it; unchanged writes and syncs nothing', async () => {
+    await p().load(pid);
+    const c = (await p().act((s, id) => s.addPlotColumn(id, { name: 'Opening' })))!;
+    const s = (await p().act((st, id) => st.addStoryline(id, { name: 'Mira' })))!;
+    const h = (await p().act((st, id) => st.addHappening(id, { columnId: c, storylineId: s, title: 'Leaves', text: 'At dawn.' })))!;
+    vi.mocked(requestSync).mockClear();
+    const edit = vi.spyOn(store, 'editHappening');
+    expect(await p().commitHappening(h, { title: 'Leaves', text: 'At dawn.' })).toBe(false);
+    expect(edit).not.toHaveBeenCalled();
+    expect(requestSync).not.toHaveBeenCalled();
+    expect(await p().commitHappening(h, { text: 'At dawn, alone.' })).toBe(true);
+    expect(p().plot.happenings.get(h)?.text).toBe('At dawn, alone.');
+    expect(requestSync).toHaveBeenCalledTimes(1);
+    expect(await p().commitHappening(h, { title: '' })).toBe(false);
+    expect(p().failure).toBe('title-required');
+  });
+
   it('carryOver: once, for a book with plot lines and no board; asks for a sync when it wrote', async () => {
     await store.addPlotLine(pid, 'Debt');
     await p().load(pid);

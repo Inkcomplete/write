@@ -1059,6 +1059,12 @@ class Pass {
       if (!local.dirty && !isBlank(got.text) && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
       return;
     }
+    // Unchanged here since the last sync: this copy is an ancestor of the storage's, which is taken
+    // as it is (a merge could mistake a long run of edits there for a change on both devices).
+    if (!local.dirty) {
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path);
+      return;
+    }
     const remoteCopy = { text: got.text, remoteRev: got.revision };
     if (!mine) {
       if (await this.store.saveMergedPlot(this.projectId, path, got.text, local.localRev, remoteCopy)) this.pulled(path);
