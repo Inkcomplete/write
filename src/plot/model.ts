@@ -41,6 +41,20 @@ export interface PlotHappening {
   /** The scene it is linked to, or null. The scene may be in the trash or gone: check before showing a link. */
   sceneId: string | null;
 }
+/** A happening that cannot be drawn: what it holds, and what of its place is missing. */
+export interface PlotWaiting {
+  id: string;
+  title: string;
+  text: string;
+  columnId: string;
+  /** The storylines its record puts it on (home among them). */
+  storylines: string[];
+  /** Its column is not here. */
+  columnMissing: boolean;
+  /** Those of `storylines` that are not here. */
+  storylinesMissing: string[];
+}
+
 export interface PlotRecords {
   columns: Map<string, ColumnRec>;
   storylines: Map<string, StorylineRec>;
@@ -61,8 +75,12 @@ export interface Plot {
   storylines: PlotStoryline[];
   /** Happenings shown, by id. */
   happenings: Map<string, PlotHappening>;
-  /** Happenings that are not removed but whose column or storylines are not here yet. */
-  waiting: string[];
+  /**
+   * Happenings that are not removed but whose column or every storyline is not here (not arrived
+   * yet, or a file this version cannot read), in id order. moveHappening puts one on the board;
+   * removeHappening removes it.
+   */
+  waiting: PlotWaiting[];
   /** Happenings removed by Merge with…: id → the id it went into (that one may itself have gone into another). */
   mergedInto: Map<string, string>;
   /** Titles of happenings that are here but removed (for naming a note's target), by id. */
@@ -157,13 +175,14 @@ export function ticked(h: HappeningRec): string[] {
 export function plotFromRecords(rec: PlotRecords): Plot {
   const liveHappenings = [...rec.happenings.values()].filter((h) => !isRemoved({ kind: 'happening', value: h })).sort((a, b) => byId(a.id, b.id));
   const placed: HappeningRec[] = [];
-  const waiting: string[] = [];
+  const waiting: PlotWaiting[] = [];
   const usedColumns = new Set<string>();
   const usedLines = new Set<string>();
   for (const h of liveHappenings) {
     const lines = ticked(h).filter((s) => rec.storylines.has(s));
     if (!rec.columns.has(h.cell.v.column) || lines.length === 0) {
-      waiting.push(h.id);
+      const all = ticked(h);
+      waiting.push({ id: h.id, title: h.title.v, text: h.text.v, columnId: h.cell.v.column, storylines: all, columnMissing: !rec.columns.has(h.cell.v.column), storylinesMissing: all.filter((s) => !rec.storylines.has(s)) });
       continue;
     }
     placed.push(h);
@@ -202,8 +221,9 @@ export function plotFromRecords(rec: PlotRecords): Plot {
 
   const mergedInto = new Map<string, string>();
   const removedTitles = new Map<string, string>();
+  const waits = new Set(waiting.map((w) => w.id));
   for (const h of rec.happenings.values()) {
-    if (happenings.has(h.id) || waiting.includes(h.id)) continue;
+    if (happenings.has(h.id) || waits.has(h.id)) continue;
     removedTitles.set(h.id, h.title.v);
     if (h.into.v !== null && h.into.v !== h.id) mergedInto.set(h.id, h.into.v);
   }

@@ -253,6 +253,36 @@ describe('happenings', () => {
     expect(b.plot.happenings.get(h)!.sceneId).toBeNull();
   });
 
+  it('a waiting happening (its column or storyline cannot be read here) can be moved onto the board or removed', () => {
+    const { b, c1, c2, mira, tov } = spec();
+    const a = add(b, c1, mira, 'A');
+    const z = add(b, c2, tov, 'Z');
+    b.files.set(columnPath(c1), '{ damaged');
+    expect(b.plot.waiting.map((w) => [w.id, w.title, w.columnMissing, w.storylinesMissing])).toEqual([[a, 'A', true, []]]);
+    expect(b.run((r, t) => moveHappening(r, a, { columnId: c2, storylineId: tov, index: 0 }, t))).toBe(true);
+    expect(titles(b, tov, c2)).toEqual(['A', 'Z']);
+    expect(b.plot.waiting).toEqual([]);
+    b.files.set(storylinePath(tov), '{ damaged');
+    expect(b.plot.waiting.map((w) => [w.id, w.columnMissing, w.storylinesMissing])).toEqual([[a, false, [tov]], [z, false, [tov]]]);
+    b.run((r, t) => removeHappening(r, z, t));
+    expect(b.plot.waiting.map((w) => w.id)).toEqual([a]);
+    // Not shown and not waiting: still not found.
+    expect(problem(() => moveHappening(b.rec, z, { columnId: c2, storylineId: mira }, now()))).toBe('not-found');
+  });
+
+  it('a storyline this version cannot read keeps its happenings: storylines… leaves it, removing another keeps them', () => {
+    const { b, c1, mira, tov } = spec();
+    const h = add(b, c1, mira, 'Both');
+    b.run((r, t) => setStorylines(r, h, [mira, tov], t));
+    b.files.set(storylinePath(tov), '{ damaged');
+    expect(b.plot.happenings.get(h)!.storylines).toEqual([mira]);
+    const w = b.run((r, t) => addStoryline(r, { name: 'Wren' }, t, nextId));
+    b.run((r, t) => setStorylines(r, h, [w], t));
+    expect(b.rec.happenings.get(h)!.on[tov]!.v).toBe(true);
+    expect(b.run((r, t) => removeStoryline(r, w, t))).toEqual({ removed: 0, stayed: 1 });
+    expect(b.plot.waiting.map((x) => [x.id, x.storylines])).toEqual([[h, [tov]]]);
+  });
+
   it('a record this version cannot read is never written over', () => {
     const { b, c1, mira } = spec();
     const h = add(b, c1, mira, 'A');

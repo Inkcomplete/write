@@ -74,7 +74,7 @@ describe('buildPlot', () => {
   it('a happening arrives before its column or storyline: it waits, nothing is invented', () => {
     const p = buildPlot([hap(happening(1, C1, [MIRA]))]);
     expect(p.happenings.size).toBe(0);
-    expect(p.waiting).toEqual([H(1)]);
+    expect(p.waiting).toEqual([{ id: H(1), title: 'Happening 1', text: '', columnId: C1, storylines: [MIRA], columnMissing: true, storylinesMissing: [MIRA] }]);
     expect(p.columns).toEqual([]);
   });
 

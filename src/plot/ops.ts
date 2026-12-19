@@ -5,7 +5,7 @@
 // over: an item that has one is 'not-found'. Only the items a change touches are written, so two
 // devices changing different items never meet in one file (src/plot/types.ts).
 import { setReg } from '../world/registers';
-import { isRemoved, plotFromRecords, removalSeen, type Plot, type PlotRecords } from './model';
+import { isRemoved, plotFromRecords, removalSeen, ticked, type Plot, type PlotRecords } from './model';
 import { newColumn, newHappening, newStoryline, oneLine } from './records';
 import { setText } from './textReg';
 import { MAX_HAPPENING_TEXT, MAX_HAPPENING_TITLE, MAX_PLOT_NAME, STORYLINE_COLOURS } from './types';
@@ -72,9 +72,9 @@ function storylineRec(rec: PlotRecords, plot: Plot, id: string): StorylineRec {
   if (!s || !plot.storylines.some((x) => x.id === id)) throw new PlotError('not-found');
   return s;
 }
-function happeningRec(rec: PlotRecords, plot: Plot, id: string): HappeningRec {
+function happeningRec(rec: PlotRecords, plot: Plot, id: string, orWaiting = false): HappeningRec {
   const h = rec.happenings.get(id);
-  if (!h || !plot.happenings.has(id)) throw new PlotError('not-found');
+  if (!h || !(plot.happenings.has(id) || (orWaiting && plot.waiting.some((w) => w.id === id)))) throw new PlotError('not-found');
   return h;
 }
 
@@ -268,12 +268,14 @@ export function removeStoryline(rec: PlotRecords, id: string, now: Date): PlotCh
   for (const view of plot.happenings.values()) {
     if (!view.storylines.includes(id)) continue;
     const h = rec.happenings.get(view.id)!;
-    if (view.storylines.length === 1) {
+    // Storylines it is on that cannot be read here (or are not here yet) count as other storylines.
+    const unseen = ticked(h).filter((x) => !rec.storylines.has(x));
+    if (view.storylines.length === 1 && unseen.length === 0) {
       writes.push(removed(hap(h), now));
       gone++;
       continue;
     }
-    const left = view.storylines.filter((x) => x !== id);
+    const left = [...view.storylines.filter((x) => x !== id), ...unseen];
     const home = homeAfter(plot, h, left);
     writes.push(hap({ ...h, on: { ...h.on, [id]: setReg(h.on[id] ?? { v: true, at: now.toISOString() }, false, now) }, home: setReg(h.home, home, now) }));
     stayed++;
@@ -330,16 +332,23 @@ export function editHappening(rec: PlotRecords, id: string, change: { title?: st
 /**
  * Moves a happening to a cell, at `index` among the happenings there (default: last). Another row
  * takes it off the row it is drawn in and puts it on that storyline (a row it is already on just
- * becomes its home row); its other storylines stay.
+ * becomes its home row); its other storylines stay. A waiting happening (Plot.waiting) moves the
+ * same way, onto the board.
  */
 export function moveHappening(rec: PlotRecords, id: string, to: { columnId: string; storylineId: string; index?: number }, now: Date): PlotChange<boolean> {
   const plot = shown(rec);
-  const h = happeningRec(rec, plot, id);
+  const h = happeningRec(rec, plot, id, true);
   columnRec(rec, plot, to.columnId);
   storylineRec(rec, plot, to.storylineId);
-  const view = plot.happenings.get(id)!;
+  const view = plot.happenings.get(id);
   let next = h;
-  if (to.storylineId !== view.home) {
+  if (!view) {
+    // A waiting happening onto the board: as a move to another row, off its home row onto this one;
+    // its other storylines stay.
+    const on = { ...h.on, [to.storylineId]: setReg(h.on[to.storylineId] ?? { v: false, at: now.toISOString() }, true, now) };
+    if (h.home.v && h.home.v !== to.storylineId && on[h.home.v]) on[h.home.v] = setReg(on[h.home.v]!, false, now);
+    next = { ...h, on, home: setReg(h.home, to.storylineId, now) };
+  } else if (to.storylineId !== view.home) {
     const on = { ...h.on };
     if (!view.storylines.includes(to.storylineId)) {
       on[view.home] = setReg(h.on[view.home] ?? { v: true, at: now.toISOString() }, false, now);
@@ -362,9 +371,9 @@ export function moveHappening(rec: PlotRecords, id: string, to: { columnId: stri
   return { writes, result: writes.length > 0 };
 }
 
-/** Removes a happening (Undo puts it back with restoreHappening). */
+/** Removes a happening, shown or waiting (Undo puts it back with restoreHappening). */
 export function removeHappening(rec: PlotRecords, id: string, now: Date): PlotChange<true> {
-  const h = happeningRec(rec, shown(rec), id);
+  const h = happeningRec(rec, shown(rec), id, true);
   return { writes: [removed(hap(h), now)], result: true };
 }
 
@@ -387,7 +396,8 @@ export function setStorylines(rec: PlotRecords, id: string, storylineIds: readon
   for (const s of want) storylineRec(rec, plot, s);
   const t = now.toISOString();
   const on = { ...h.on };
-  for (const s of new Set([...Object.keys(on), ...want])) {
+  // A storyline this version cannot read (or not here yet) is left as it is.
+  for (const s of new Set([...Object.keys(on).filter((x) => rec.storylines.has(x)), ...want])) {
     const v = want.includes(s);
     if ((on[s]?.v ?? false) !== v) on[s] = setReg(on[s] ?? { v: !v, at: t }, v, now);
   }
