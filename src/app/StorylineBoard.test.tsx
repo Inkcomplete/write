@@ -176,6 +176,19 @@ describe('the storyline board', () => {
     expect(s.leaves).toBeTruthy();
   });
 
+  it('keeps what is typed straight after Add column or Add storyline, before the name field is there', async () => {
+    const user = userEvent.setup();
+    await open();
+    screen.getByRole('button', { name: 'Add column' }).focus();
+    await user.keyboard('{Enter}Opening{Enter}');
+    await waitFor(() => expect(plot().columns.map((c) => c.name)).toEqual(['Opening']));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Options for the column “Opening”' })).toHaveFocus());
+    screen.getByRole('button', { name: 'Add storyline' }).focus();
+    await user.keyboard('{Enter}Mi');
+    await user.keyboard('ra');
+    expect(await screen.findByRole('textbox', { name: 'Storyline name' })).toHaveValue('Mira');
+  });
+
   it('a warning kept by mistake for words the board already holds clears itself', async () => {
     const s = await seed();
     sessionStorage.setItem(

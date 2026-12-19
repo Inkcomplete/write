@@ -28,6 +28,7 @@ import ConfirmDialog from './ConfirmDialog';
 import HappeningCard, { type HappeningAction, type StorylineName } from './HappeningCard';
 import { ColumnHeader, StorylineHeader, type StorylineAction } from './BoardHeaders';
 import StorylineLines from './StorylineLines';
+import { catchTyping, type TypedAhead } from './typeAhead';
 import { LinkSceneDialog, MergeDialog, MoveDialog, StartStorylineDialog, StorylinesDialog, type Place } from './StorylineDialogs';
 import { NoteDialogOn } from './NoteDialog';
 import { usePlotrisGame } from './usePlotrisGame';
@@ -198,6 +199,8 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
 
   const [menu, setMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // What was typed while a just-added column or storyline was saving, for its name field (catchTyping).
+  const [typedAhead, setTypedAhead] = useState<{ key: string; take: () => TypedAhead } | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -295,13 +298,20 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
     });
   // ---- columns ----
   const addColumn = async () => {
+    const typed = catchTyping();
     const id = await run((st, p) => st.addPlotColumn(p, { name: '' }), () => null);
-    if (!id) return;
-    say(`Added the column “${columnName(id) || usePlot.getState().plot.columns.find((c) => c.id === id)?.name}”.`);
+    if (!id) {
+      typed();
+      return;
+    }
+    say(`Added the column “${usePlot.getState().plot.columns.find((c) => c.id === id)?.name ?? ''}”.`);
+    // The name field takes what was typed meanwhile, and stops the catch, once it is there.
+    setTypedAhead({ key: `col:${id}`, take: typed });
     setRenaming(`col:${id}`);
   };
   const finishColumnRename = async (id: string, text: string | null, focusMenu: boolean) => {
     setRenaming(null);
+    setTypedAhead(null);
     const before = columnName(id);
     const name = text?.trim() ?? '';
     if (focusMenu) focusAfter(`[data-col-menu="${id}"]`);
@@ -340,13 +350,20 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
 
   // ---- storylines ----
   const addStoryline = async () => {
+    const typed = catchTyping();
     const id = await run((st, p) => st.addStoryline(p, { name: '' }), () => null);
-    if (!id) return;
+    if (!id) {
+      typed();
+      return;
+    }
     say(`Added the storyline “${usePlot.getState().plot.storylines.find((s) => s.id === id)?.name ?? ''}”.`);
+    // The name field takes what was typed meanwhile, and stops the catch, once it is there.
+    setTypedAhead({ key: `row:${id}`, take: typed });
     setRenaming(`row:${id}`);
   };
   const finishStorylineRename = async (id: string, text: string | null, focusMenu: boolean) => {
     setRenaming(null);
+    setTypedAhead(null);
     const before = storylineName(id);
     const name = text?.trim() ?? '';
     if (focusMenu) focusAfter(`[data-row-menu="${id}"]`);
@@ -682,6 +699,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
                         count={plot.columns.length}
                         menuOpen={menu === `col:${c.id}`}
                         renaming={renaming === `col:${c.id}`}
+                        typedAhead={typedAhead?.key === `col:${c.id}` ? typedAhead.take : undefined}
                         onToggleMenu={() => setMenu((m) => (m === `col:${c.id}` ? null : `col:${c.id}`))}
                         onCloseMenu={() => {
                           setMenu(null);
@@ -711,6 +729,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
                         notes={counts.get(`plotline:${s.id}`) ?? 0}
                         menuOpen={menu === `row:${s.id}`}
                         renaming={renaming === `row:${s.id}`}
+                        typedAhead={typedAhead?.key === `row:${s.id}` ? typedAhead.take : undefined}
                         onToggleMenu={() => setMenu((m) => (m === `row:${s.id}` ? null : `row:${s.id}`))}
                         onCloseMenu={() => {
                           setMenu(null);

@@ -1,7 +1,8 @@
 // The storyline board's headers (Plotris storylines): a column's (its name, renamed in place, a drag
 // handle and its menu) and a storyline's (its colour, name, open notes, drag handle and menu). The
 // storyline's header is the row header, kept in view when the board scrolls sideways.
-import { useEffect, useRef, useState } from 'react';
+import type { TypedAhead } from './typeAhead';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { useMenu } from './useMenu';
 import { PostItCount } from './PostItCount';
@@ -10,19 +11,34 @@ import type { PlotColumn, PlotStoryline } from '../plot/model';
 import { MAX_PLOT_NAME, STORYLINE_COLOURS, type StorylineColour } from '../plot/types';
 
 /** A name field in place: Enter saves, Escape cancels, leaving saves. */
-function RenameField({ label, value, onFinish }: { label: string; value: string; onFinish(text: string | null, focusMenu: boolean): void }) {
-  const [name, setName] = useState(value);
+function RenameField({
+  label,
+  value,
+  typed,
+  onFinish,
+}: {
+  label: string;
+  value: string;
+  /** What was typed before the field was there (a column or storyline just added): it starts with that, and Enter typed then finishes it. */
+  typed?: () => TypedAhead;
+  onFinish(text: string | null, focusMenu: boolean): void;
+}) {
+  // Taken as the field is first drawn, and focused before the browser can hand another key elsewhere.
+  const [ahead] = useState(() => typed?.());
+  const [name, setName] = useState(ahead?.text || value);
   const input = useRef<HTMLInputElement>(null);
   const done = useRef(false);
-  useEffect(() => {
-    input.current?.focus();
-    input.current?.select();
-  }, []);
   const finish = (text: string | null, focusMenu: boolean) => {
     if (done.current) return;
     done.current = true;
     onFinish(text, focusMenu);
   };
+  useLayoutEffect(() => {
+    if (ahead?.entered) return finish(ahead.text || null, true);
+    input.current?.focus();
+    if (!ahead?.text) input.current?.select();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <input
       ref={input}
@@ -48,6 +64,8 @@ function RenameField({ label, value, onFinish }: { label: string; value: string;
 interface MenuState {
   menuOpen: boolean;
   renaming: boolean;
+  /** What was typed before the name field was there, to start it with (catchTyping). */
+  typedAhead?: () => TypedAhead;
   onToggleMenu(): void;
   onCloseMenu(): void;
   onDismissMenu(): void;
@@ -60,6 +78,7 @@ export function ColumnHeader({
   count,
   menuOpen,
   renaming,
+  typedAhead,
   onToggleMenu,
   onCloseMenu,
   onDismissMenu,
@@ -88,7 +107,7 @@ export function ColumnHeader({
         >
           <span aria-hidden="true">⠿</span>
         </button>
-        {renaming ? <RenameField label="Column name" value={column.name} onFinish={onFinishRename} /> : <span className="sl-head-name">{column.name}</span>}
+        {renaming ? <RenameField label="Column name" value={column.name} typed={typedAhead} onFinish={onFinishRename} /> : <span className="sl-head-name">{column.name}</span>}
         <button
           type="button"
           className="sl-menu-button"
@@ -130,6 +149,7 @@ export function StorylineHeader({
   notes,
   menuOpen,
   renaming,
+  typedAhead,
   onToggleMenu,
   onCloseMenu,
   onDismissMenu,
@@ -160,7 +180,7 @@ export function StorylineHeader({
           <span aria-hidden="true">⠿</span>
         </button>
         <span className={`sl-swatch sl-c-${storyline.colour}`} aria-hidden="true" />
-        {renaming ? <RenameField label="Storyline name" value={storyline.name} onFinish={onFinishRename} /> : <span className="sl-head-name">{storyline.name}</span>}
+        {renaming ? <RenameField label="Storyline name" value={storyline.name} typed={typedAhead} onFinish={onFinishRename} /> : <span className="sl-head-name">{storyline.name}</span>}
         <PostItCount count={notes} before=", " />
         <button
           type="button"
