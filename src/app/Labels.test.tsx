@@ -343,7 +343,7 @@ describe('labels and the complete mark on the scene card', () => {
   });
 });
 
-describe('labels on the corkboard and the plot grid', () => {
+describe('labels on the corkboard', () => {
   it('cards show the complete mark and labels; the group header counts complete scenes', async () => {
     await store.setDone(pid, s1, true);
     await store.setLabel(pid, s2, 'needs-review', true);
@@ -355,16 +355,6 @@ describe('labels on the corkboard and the plot grid', () => {
     expect(screen.getByRole('button', { name: 'Complete Low water' })).toBeVisible();
     const card = screen.getByRole('button', { name: 'High tide' }).closest('li')!;
     expect(within(card).getByText('Needs review')).toHaveClass('label-pill', 'label-amber');
-  });
-
-  it('plot grid rows show the complete mark and labels', async () => {
-    await store.setDone(pid, s1, true);
-    await store.setLabel(pid, s2, 'needs-review', true);
-    openApp(`#/p/${pid}/plot`);
-    const row = (await screen.findByRole('rowheader', { name: /Low water/ }));
-    expect(row).toHaveTextContent('Complete');
-    expect(within(row).getByRole('link', { name: 'Complete Low water' })).toBeVisible();
-    expect(within(screen.getByRole('rowheader', { name: /High tide/ })).getByText('Needs review')).toHaveClass('label-pill');
   });
 });
 

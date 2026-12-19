@@ -249,7 +249,7 @@ describe('note pages in the binder', () => {
   });
 });
 
-describe('sections and note pages on the corkboard and the plot grid', () => {
+describe('sections and note pages on the corkboard', () => {
   it('cards in a section are numbered 1.2.1 and say which section; note pages are not cards', async () => {
     await withSectionAndNote();
     openApp(`#/p/${pid}/corkboard`);
@@ -259,14 +259,6 @@ describe('sections and note pages on the corkboard and the plot grid', () => {
     expect(within(card).getByText('1.2.1')).toBeVisible();
     expect(within(card).getByText('Section 1.2 · Storm')).toBeVisible();
     expect(within(screen.getByRole('button', { name: 'Low water' }).closest('li')!).getByText('1.1')).toBeVisible();
-    expect(screen.queryByText('Plot ideas')).toBeNull();
-  });
-
-  it('plot grid rows are numbered with the section and leave note pages out', async () => {
-    await withSectionAndNote();
-    openApp(`#/p/${pid}/plot`);
-    expect(await screen.findByRole('rowheader', { name: /High tide/ })).toHaveTextContent('1.2.1');
-    expect(screen.getByRole('rowheader', { name: /Low water/ })).toHaveTextContent('1.1');
     expect(screen.queryByText('Plot ideas')).toBeNull();
   });
 });

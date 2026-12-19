@@ -33,7 +33,7 @@ afterEach(() => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 });
 
-/** The dialog in a page that unmounts it on close, as the plot grid does. */
+/** The dialog in a page that unmounts it on close, as the storyline board does. */
 function Host({ rng = zero }: { rng?: () => number }) {
   const [open, setOpen] = useState(true);
   return open ? <PlotrisGame projectId={PID} onClose={() => setOpen(false)} rng={rng} /> : <p>closed</p>;
@@ -206,7 +206,7 @@ describe('playing', () => {
     expect(dialog().querySelectorAll('.plotris-loose')).toHaveLength(0);
   });
 
-  it('game over: the sentence, Play again and Back to the plot grid; the best is kept on this device', async () => {
+  it('game over: the sentence, Play again and Back to the storylines; the best is kept on this device', async () => {
     await started();
     for (let i = 0; i < 40 && !isOver(); i++) key(' ');
     const over = screen.getByText(/^The plot got away from you\. [\d,]+ words\.$/, { selector: '.plotris-big' });
@@ -224,7 +224,7 @@ describe('playing', () => {
     expect(screen.getByText('Words: 0')).toBeVisible();
     expect(board()).toHaveFocus();
     for (let i = 0; i < 40 && !isOver(); i++) key(' ');
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the plot grid' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the storylines' }));
     expect(screen.getByText('closed')).toBeInTheDocument();
   });
 
@@ -333,7 +333,7 @@ describe('time in the game', () => {
     expect(hooks.addOwedTime).toHaveBeenCalledTimes(1);
     expect(hooks.addOwedTime).toHaveBeenLastCalledWith(PID, 1600);
     await play(30_000);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the plot grid' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the storylines' }));
     expect(hooks.addOwedTime).toHaveBeenCalledTimes(1);
   });
 

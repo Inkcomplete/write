@@ -75,7 +75,7 @@ describe('the page', () => {
       'Scenes',
       'Chapters and sections',
       'Story bible',
-      'Plot grid',
+      'Storylines',
       'Loose notes',
       'Sketchpads',
       'No longer in the book',

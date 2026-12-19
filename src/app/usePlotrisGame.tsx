@@ -1,4 +1,4 @@
-// Opening Plotris, the game, from the plot grid (decisions/plotris-game.md): a double-click (or a
+// Opening Plotris, the game, from the storyline board (decisions/plotris-game.md): a double-click (or a
 // double-tap) on the word “Plotris” in the view's heading, or the letters p l o t r i s typed within
 // 3 s while focus is in the view and not in a text field. The heading shows nothing of it: no
 // hint, no tooltip, no role, the same accessible name; a double-click selects none of its text.

@@ -2,7 +2,7 @@
 // note` and `Notes · <n>`, its notes sit beside the script where 816 px of pane fit (F8) and behind
 // `Notes · <n>` otherwise; `?note=` and `Attach to…` work as for a novel scene; opening and leaving a
 // scene with notes saves nothing, and the text saved after typing is the same with notes and without.
-// Whole-scene notes on screenplay scenes in the binder, the corkboard and the plot grid, and the
+// Whole-scene notes on screenplay scenes in the binder, the corkboard and the storyline board, and the
 // Procrastinote lines, which name a screenplay scene by its first scene heading (step 5).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -219,10 +219,13 @@ describe('a screenplay’s notes elsewhere', () => {
     await waitFor(() => expect(screen.getByText('Too slow for an opening.')).toBeVisible());
   });
 
-  it('a note on a plot grid cell of a screenplay scene', async () => {
+  it('a note on an old plot grid cell of a screenplay scene shows on the happening carried over from it', async () => {
     const line = (await store.addPlotLine(pid, 'Debt')).id;
-    await noteOn('aaaaaaaaaaa1', { kind: 'cell', scene: sceneId, line }, 'Owes Kell.');
+    await store.setCell(pid, sceneId, line, 'Owes Kell.');
+    await noteOn('aaaaaaaaaaa1', { kind: 'cell', scene: sceneId, line }, 'Pay it back?');
     openApp(`#/p/${pid}/plot`);
-    expect(await screen.findByRole('button', { name: /^Debt, INT\. DOCK - NIGHT: empty\. 1 note/ })).toBeVisible();
+    const happening = await screen.findByRole('article', { name: 'Owes Kell.' });
+    await waitFor(() => expect(within(happening).getByText(', 1 note')).toBeInTheDocument());
+    expect(within(happening).getByRole('link', { name: /INT\. DOCK - NIGHT/ })).toBeVisible();
   });
 });

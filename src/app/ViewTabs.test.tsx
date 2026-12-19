@@ -9,11 +9,11 @@ describe('ViewTabs', () => {
     render(<ViewTabs projectId="x" view="corkboard" />);
     const nav = screen.getByRole('navigation', { name: 'Views' });
     const links = Array.from(nav.querySelectorAll('a'));
-    expect(links.map((a) => a.textContent)).toEqual(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Rule the World · world building', 'Procrastinote · notes']);
+    expect(links.map((a) => a.textContent)).toEqual(['Write', 'Make a Scene · corkboard', 'Plotris · storylines', 'Rule the World · world building', 'Procrastinote · notes']);
     // The plain word is in each accessible name; the separator is for the eye only.
     expect(screen.getByRole('link', { name: 'Write' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Make a Scene corkboard' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Plotris plot grid' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Plotris storylines' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Rule the World world building' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Procrastinote notes' })).toBeInTheDocument();
     // The plain word is quieter text, in its own element so a phone can hide it from view.
@@ -36,7 +36,7 @@ describe('ViewTabs', () => {
   it('names the writing view Script in a screenplay (D10)', () => {
     render(<ViewTabs projectId="x" view="write" kind="screenplay" />);
     const links = Array.from(screen.getByRole('navigation', { name: 'Views' }).querySelectorAll('a'));
-    expect(links.map((a) => a.textContent)).toEqual(['Script', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Rule the World · world building', 'Procrastinote · notes']);
+    expect(links.map((a) => a.textContent)).toEqual(['Script', 'Make a Scene · corkboard', 'Plotris · storylines', 'Rule the World · world building', 'Procrastinote · notes']);
     expect(screen.getByRole('link', { name: 'Script' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Rule the World world building' })).toHaveAttribute('href', '#/p/x/world');
   });

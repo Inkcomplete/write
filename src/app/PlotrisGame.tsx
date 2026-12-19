@@ -1,6 +1,6 @@
-// Plotris, the game: the hidden easter egg opened from the plot grid's heading (decisions/plotris-game.md).
-// An original falling-cards game: the plot grid comes loose, scene cards fall, a full row is a plot
-// line tied up. Loaded only when opened (React.lazy in PlotGrid). Nothing here touches the book,
+// Plotris, the game: the hidden easter egg opened from the storyline board's heading (decisions/plotris-game.md).
+// An original falling-cards game: the board comes loose, scene cards fall, a full row is a plot
+// line tied up. Loaded only when opened (React.lazy in usePlotrisGame). Nothing here touches the book,
 // its files, storage or sync; the only thing kept is the best score on this device. Time spent
 // playing is handed to addOwedTime, which adds it to today's open promise, if there is one.
 //
@@ -27,7 +27,7 @@ export const GAME_TEXT = {
   board: 'Game board',
   controls: 'Game controls',
   playAgain: 'Play again',
-  back: 'Back to the plot grid',
+  back: 'Back to the storylines',
   loose: 'Loose ends from this week are already on the board.',
   owed: 'Time in here is added to today’s promise.',
 } as const;
@@ -102,7 +102,7 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
     });
   }, [projectId]);
 
-  // While the dialog is open the plot grid's time-by-place recorder credits nothing (the game's
+  // While the dialog is open the storyline board's time-by-place recorder credits nothing (the game's
   // time goes to `game` through addOwedTime). Closing, by any way, hands the time over.
   useEffect(() => {
     mounted.current = true;

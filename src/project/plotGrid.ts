@@ -1,4 +1,6 @@
-import type { Manifest, PlotLine } from './types';
+// The old plot grid's rows (scenes down, plot lines across), read once to carry the grid over to
+// the storyline board (src/plot/carryOver.ts). The grid itself is no longer shown.
+import type { Manifest } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { beatsOf, cellKey } from './manifest';
 import { formatSceneNumber, sceneIds } from './binder';
@@ -44,71 +46,4 @@ export function plotRows(
       },
     ];
   });
-}
-
-export interface PlotGap {
-  plotLineId: string;
-  title: string;
-  /** First and last scene of the quiet run. */
-  fromSceneId: string;
-  toSceneId: string;
-  /** Scenes in the run. */
-  count: number;
-  /** The run reaches the last scene of the book. */
-  toEnd: boolean;
-  /** The last scene that has a note on this line. */
-  lastSceneId: string;
-}
-
-/**
- * Runs of `min` or more scenes in a row with no note on a plot line, after the line's first note.
- * A line with no notes at all, and a book of fewer than three scenes, report nothing. Blank text is empty.
- */
-export function plotGaps(rows: PlotRow[], plotLines: PlotLine[], min = 3): PlotGap[] {
-  if (rows.length < 3) return [];
-  const gaps: PlotGap[] = [];
-  for (const line of plotLines) {
-    const has = rows.map((r) => (r.cells[line.id] ?? '').trim() !== '');
-    let last = has.indexOf(true);
-    if (last < 0) continue;
-    let from = -1;
-    for (let i = last + 1; i <= rows.length; i++) {
-      if (i < rows.length && !has[i]) {
-        if (from < 0) from = i;
-        continue;
-      }
-      if (from >= 0 && i - from >= min) {
-        gaps.push({
-          plotLineId: line.id,
-          title: line.title,
-          fromSceneId: rows[from]!.sceneId,
-          toSceneId: rows[i - 1]!.sceneId,
-          count: i - from,
-          toEnd: i === rows.length,
-          lastSceneId: rows[last]!.sceneId,
-        });
-      }
-      from = -1;
-      last = i;
-    }
-  }
-  return gaps;
-}
-
-/** The cellKey of every cell inside a gap, for marking the grid. */
-export function gapCellKeys(rows: PlotRow[], gaps: PlotGap[]): Set<string> {
-  const keys = new Set<string>();
-  for (const g of gaps) {
-    const a = rows.findIndex((r) => r.sceneId === g.fromSceneId);
-    const b = rows.findIndex((r) => r.sceneId === g.toSceneId);
-    for (let i = a; i <= b; i++) keys.add(cellKey(rows[i]!.sceneId, g.plotLineId));
-  }
-  return keys;
-}
-
-/** The first cell of each gap (cellKey), with the gap's length: the one cell that says so to a screen reader. */
-export function gapStarts(gaps: PlotGap[]): Map<string, number> {
-  const starts = new Map<string, number>();
-  for (const g of gaps) starts.set(cellKey(g.fromSceneId, g.plotLineId), g.count);
-  return starts;
 }

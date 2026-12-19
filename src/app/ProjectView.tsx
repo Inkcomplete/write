@@ -21,7 +21,7 @@ import { BinderPictures } from './CoverPicker';
 import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type CardChange, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import Corkboard from './Corkboard';
-import PlotGrid from './PlotGrid';
+import StorylineBoard from './StorylineBoard';
 import ProcrastinoteView from './ProcrastinoteView';
 import WorldView from './WorldView';
 import { NoteLive } from './NoteLive';
@@ -92,7 +92,7 @@ type BookProps = {
   projectId: string;
   sceneId: string | null;
   bibleId?: string | null;
-  /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
+  /** The book's own views (the Write, Corkboard, Storylines and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
   screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print' | 'progress' | 'sharing';
@@ -613,7 +613,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             onOpenCard={openCard}
           />
         ) : (
-          <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
+          <StorylineBoard projectId={projectId} manifest={manifest} index={index} />
         )}
         {view === 'corkboard' && cardOf && (
           <CardDialog

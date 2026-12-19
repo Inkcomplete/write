@@ -11,13 +11,12 @@ import { requestSync } from '../sync/syncScheduler';
 import { resetNotes, useNotes } from '../notes/useNotes';
 import { resetWorld, useWorld } from './useWorld';
 import { resetPlot, usePlot } from './usePlot';
-import type { BeatTemplate } from '../project/beats';
 import type { SceneExt } from '../project/paths';
 
 /**
- * How a plot grid change went: saved (or nothing to change), its plot line or scene is no longer
- * in the book (removed by another tab or a sync), the note is too long (MAX_CELL_LENGTH), or it
- * failed unexpectedly (the view shows its failed state).
+ * How a change to the book's project.json went (labels): saved (or nothing to change), what it was
+ * on is no longer in the book (removed by another tab or a sync), or it failed unexpectedly (the
+ * view shows its failed state). 'line-gone' and 'too-long' are the old plot grid's.
  */
 export type PlotSaveResult = 'saved' | 'line-gone' | 'scene-gone' | 'too-long' | 'failed';
 
@@ -111,22 +110,6 @@ export interface ProjectState {
   saveScene(meta: SceneMeta, body: string, projectId?: string, keep?: WriteOptions['keep']): Promise<boolean>;
   /** As saveScene, for a story bible entry. */
   saveBibleEntry(meta: BibleMeta, body: string, projectId?: string, keep?: WriteOptions['keep']): Promise<boolean>;
-  // Plot grid. Each runs one store read-modify-write, asks for a sync if it wrote, and refreshes the manifest.
-  /** Appends a plot line (an empty title becomes “Plot line N”); resolves its id (null on failure). */
-  addPlotLine(title?: string): Promise<string | null>;
-  /** Renames a plot line; an empty title, or a line that is gone (another tab or a sync), is left alone. */
-  renamePlotLine(id: string, title: string): Promise<void>;
-  movePlotLine(id: string, toIndex: number): Promise<void>;
-  /** Removes a plot line and all its cells. */
-  removePlotLine(id: string): Promise<void>;
-  /**
-   * Sets a cell (trimmed; empty removes it). Anything but 'saved' changed nothing: the UI keeps
-   * the typed text and says why (I3).
-   */
-  setCell(sceneId: string, plotLineId: string, text: string): Promise<PlotSaveResult>;
-  setBeatTemplate(id: BeatTemplate['id'] | null): Promise<void>;
-  /** Sets a scene's beat (null clears it). Resolves false when the scene is no longer in the binder. */
-  setBeat(sceneId: string, beatId: string | null): Promise<boolean>;
   // Labels and complete marks. A label list or folder change is one project.json read-modify-write;
   // a scene's marks go through its draft when it is open in the editor (F43), else its pending
   // save is written first and then its file. Each asks for a sync if it wrote, and refreshes.
@@ -534,39 +517,6 @@ export const useProject = create<ProjectState>()((set, get) => {
       }
       await guard(() => refresh(projectId));
       return true;
-    },
-
-    async addPlotLine(title) {
-      let id: string | null = null;
-      const result = await changeBook(async (projectId) => {
-        id = (await getStore().addPlotLine(projectId, title)).id;
-        return true;
-      });
-      return result === 'saved' ? id : null;
-    },
-
-    async renamePlotLine(id, title) {
-      await changeBook((projectId) => getStore().renamePlotLine(projectId, id, title));
-    },
-
-    async movePlotLine(id, toIndex) {
-      await changeBook((projectId) => getStore().movePlotLine(projectId, id, toIndex));
-    },
-
-    async removePlotLine(id) {
-      await changeBook((projectId) => getStore().removePlotLine(projectId, id));
-    },
-
-    async setCell(sceneId, plotLineId, text) {
-      return changeBook((projectId) => getStore().setCell(projectId, sceneId, plotLineId, text));
-    },
-
-    async setBeatTemplate(id) {
-      await changeBook((projectId) => getStore().setBeatTemplate(projectId, id));
-    },
-
-    async setBeat(sceneId, beatId) {
-      return (await changeBook((projectId) => getStore().setBeat(projectId, sceneId, beatId))) === 'saved';
     },
 
     async addLabel(title, colour) {

@@ -1,4 +1,4 @@
-// Opening Plotris, the game, from the plot grid: a double-click on “Plotris” in the heading, or the
+// Opening Plotris, the game, from the storyline board: a double-click on “Plotris” in the heading, or the
 // letters p l o t r i s typed in the view; never while typing in a text field; the heading itself
 // unchanged; focus back in the view on close; and the time-by-place recorder crediting nothing to
 // `planning` while the game is open (its time goes to `game` through addOwedTime).
@@ -18,8 +18,9 @@ beforeEach(async () => {
   store = await freshStore();
   pid = (await store.createProject('The Salt Road', 'novel')).id;
   const one = await store.createFolder(pid, null, 'The river', 'chapter');
-  await addScene(store, pid, one, 'Low water');
-  await store.addPlotLine(pid, 'Debt');
+  const scene = await addScene(store, pid, one, 'Low water');
+  const debt = (await store.addPlotLine(pid, 'Debt')).id;
+  await store.setCell(pid, scene, debt, 'Owes Kell.'); // carried over to the board as a happening
 });
 afterEach(async () => {
   cleanup();
@@ -27,7 +28,7 @@ afterEach(async () => {
   await placeTimeSettled();
 });
 
-const heading = () => screen.findByRole('heading', { name: 'Plotris plot grid', level: 2 });
+const heading = () => screen.findByRole('heading', { name: 'Plotris storylines', level: 2 });
 const game = () => screen.findByRole('dialog', { name: 'Plotris, the game' });
 const noGame = () => expect(screen.queryByRole('dialog', { name: 'Plotris, the game' })).toBeNull();
 const open = async () => {
@@ -44,7 +45,7 @@ describe('the heading', () => {
     expect(h).not.toHaveAttribute('tabindex');
     expect(h).not.toHaveAttribute('role');
     expect(h.querySelector('[title], [role], [tabindex], button, a')).toBeNull();
-    expect(h.textContent).toBe('Plotris · plot grid');
+    expect(h.textContent).toBe('Plotris · storylines');
     // A double-tap on the word must not zoom the page.
     expect(within(h).getByText('Plotris').style.touchAction).toBe('manipulation');
   });
@@ -75,7 +76,7 @@ describe('the heading', () => {
 
   it('a double-click on the plain words does nothing', async () => {
     await open();
-    fireEvent.doubleClick(within(await heading()).getByText('plot grid'));
+    fireEvent.doubleClick(within(await heading()).getByText('storylines'));
     await act(async () => {});
     noGame();
   });
@@ -87,18 +88,18 @@ describe('the heading', () => {
     await game();
     await user.keyboard('{Escape}');
     await waitFor(() => noGame());
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Plotris plot grid', level: 2 })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Plotris storylines', level: 2 })).toHaveFocus());
     // The heading is a tab stop only while it holds focus.
     await user.tab();
-    expect(screen.getByRole('heading', { name: 'Plotris plot grid', level: 2 })).not.toHaveAttribute('tabindex');
+    expect(screen.getByRole('heading', { name: 'Plotris storylines', level: 2 })).not.toHaveAttribute('tabindex');
   });
 });
 
 describe('typing p l o t r i s', () => {
-  it('in the view (on a cell) opens it, and focus goes back to the cell on close', async () => {
+  it('in the view (on a happening) opens it, and focus goes back to the happening on close', async () => {
     const user = userEvent.setup();
     await open();
-    const cell = await screen.findByRole('button', { name: 'Debt, Low water: empty' });
+    const cell = await screen.findByRole('button', { name: 'Owes Kell.' });
     cell.focus();
     await user.keyboard('plotris');
     expect(await game()).toBeVisible();
@@ -109,7 +110,7 @@ describe('typing p l o t r i s', () => {
   it('in capitals too: Shift is not a letter that breaks the run', async () => {
     const user = userEvent.setup();
     await open();
-    (await screen.findByRole('button', { name: 'Debt, Low water: empty' })).focus();
+    (await screen.findByRole('button', { name: 'Owes Kell.' })).focus();
     await user.keyboard('{Shift>}PLOTRIS{/Shift}');
     expect(await game()).toBeVisible();
   });
@@ -120,8 +121,8 @@ describe('typing p l o t r i s', () => {
     await store.addPlotLine(sp, 'Debt');
     const user = userEvent.setup();
     openApp(`#/p/${sp}/plot`);
-    await screen.findByRole('heading', { name: 'Plotris plot grid', level: 2 });
-    screen.getByRole('button', { name: 'Add plot line' }).focus();
+    await screen.findByRole('heading', { name: 'Plotris storylines', level: 2 });
+    screen.getByRole('button', { name: 'Add storyline' }).focus();
     await user.keyboard('plotris');
     expect(await game()).toBeVisible();
   });
@@ -129,8 +130,8 @@ describe('typing p l o t r i s', () => {
   it('not while typing in a text field', async () => {
     const user = userEvent.setup();
     await open();
-    await user.click(await screen.findByRole('button', { name: 'Debt, Low water: empty' }));
-    const field = await screen.findByRole('textbox');
+    await user.click(await screen.findByRole('button', { name: 'Add a happening to “Debt” in “The river”' }));
+    const field = await screen.findByRole('textbox', { name: 'New happening' });
     await user.keyboard('plotris');
     expect(field).toHaveValue('plotris');
     await act(async () => {});
@@ -139,7 +140,7 @@ describe('typing p l o t r i s', () => {
 
   it('not when the letters take longer than 3 s', async () => {
     await open();
-    const cell = await screen.findByRole('button', { name: 'Debt, Low water: empty' });
+    const cell = await screen.findByRole('button', { name: 'Owes Kell.' });
     cell.focus();
     const now = vi.spyOn(Date, 'now');
     [...'plotris'].forEach((k, i) => {
@@ -154,7 +155,7 @@ describe('typing p l o t r i s', () => {
 describe('time by place while the game is open', () => {
   it('nothing in the game is credited to planning, and the first press after it credits nothing', async () => {
     await open();
-    const cell = await screen.findByRole('button', { name: 'Debt, Low water: empty' });
+    const cell = await screen.findByRole('button', { name: 'Owes Kell.' });
     const now = vi.spyOn(Date, 'now');
     const at = (ms: number) => now.mockReturnValue(Date.UTC(2026, 11, 8, 10) + ms);
     at(0);

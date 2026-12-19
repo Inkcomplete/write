@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * The behaviour of a small pop-up menu of buttons, shared by the corkboard card and the plot grid
+ * The behaviour of a small pop-up menu of buttons, shared by the corkboard card and the storyline board
  * column: focus goes to the first item on open, arrows/Home/End step through the items, Escape closes
  * and returns to the menu's button, leaving the whole root closes it, and a click inside keeps focus
  * (Safari does not focus buttons on click). Spread `rootProps` on the element that holds both the
