@@ -12,7 +12,7 @@ import { fakeGraph } from '../storage/testing/fakeGraph';
 import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import type { StorageProvider } from '../storage/types';
-import { inPlotFolder } from '../project/paths';
+import { happeningPath as happeningPathOf, inPlotFolder } from '../project/paths';
 import { buildPlot, cellOf } from '../plot/model';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
 import { twoDevices } from './testing/syncHarness';
@@ -195,6 +195,19 @@ describe('the storyline board through sync', () => {
     await t.B.store.restoreHappening(t.id, t.h);
     await settle(t);
     expect((await plotOf(t.A.store, t.id)).happenings.has(t.h)).toBe(true);
+  });
+
+  it('a storage copy too long for this version to read is left alone, not written over', async () => {
+    const t = await shared();
+    await settle(t);
+    const path = happeningPathOf(t.h);
+    const files = t.remoteFiles() as Map<string, { text: string; revision: string }>;
+    const held = files.get(path)!;
+    const long = held.text.replace('"At dawn."', JSON.stringify(`At dawn. ${'Long. '.repeat(40_000)}`));
+    files.set(path, { text: long, revision: `${held.revision}-long` });
+    await t.A.store.editHappening(t.id, t.h, { title: 'Leaves home at last' });
+    await t.sync(t.A);
+    expect(files.get(path)!.text).toBe(long);
   });
 
   it('two devices carrying the same old grid over apart have nothing to resolve', async () => {

@@ -9,15 +9,30 @@
 //   isRemoved), and says so; removed on both stays removed, silently (mergeBin); a renumbering of
 //   an order alone is not a change.
 // Whichever device merges, in whichever order, the record ends up the same.
-import { mergeReg } from '../world/registers';
-import { isRemoved } from '../plot/model';
+import { mergeReg, regTime } from '../world/registers';
+import { isRemoved, stampsOf } from '../plot/model';
 import { mergeText, type TextClash } from '../plot/textReg';
 import type { ColumnRec, HappeningRec, PlotRecord, Reg, Removal, StorylineRec } from '../plot/types';
 
-/** Keys this version does not know, from both sides, this device's winning; undefined when there are none. */
-function mergeExtra(local: Record<string, unknown> | undefined, remote: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  if (!local && !remote) return undefined;
-  const out = Object.fromEntries([...Object.entries(remote ?? {}), ...Object.entries(local ?? {})]);
+/** The latest time anything of the record was set. */
+function latest(r: PlotRecord): number {
+  return Math.max(...[...Object.values(stampsOf(r)), r.value.bin.at].map((at) => (regTime(at) === null ? -Infinity : Date.parse(at))));
+}
+
+/**
+ * Keys this version does not know, from both sides; a key on both comes from the copy changed later
+ * (on a tie, the value that spells greater, so either order gives the same); undefined when none.
+ */
+function mergeExtra(local: PlotRecord, remote: PlotRecord): Record<string, unknown> | undefined {
+  const [l, r] = [local.value.extra ?? {}, remote.value.extra ?? {}];
+  const [tl, tr] = [latest(local), latest(remote)];
+  const out: Record<string, unknown> = {};
+  for (const k of [...new Set([...Object.keys(l), ...Object.keys(r)])].sort()) {
+    if (!Object.hasOwn(r, k)) out[k] = l[k];
+    else if (!Object.hasOwn(l, k)) out[k] = r[k];
+    else if (tl !== tr) out[k] = tl > tr ? l[k] : r[k];
+    else out[k] = JSON.stringify(l[k]) >= JSON.stringify(r[k]) ? l[k] : r[k];
+  }
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -75,7 +90,7 @@ export function mergePlotRecord(local: PlotRecord, remote: PlotRecord): { merged
     const [l, r] = [local.value, remote.value as ColumnRec];
     const name = mergeText(l.name, r.name, null);
     clashes.push(...renamed('column', name.clash, name.reg.v, l.name.v, r.name.v));
-    merged = { kind: 'column', value: withExtra<ColumnRec>({ id: l.id, name: name.reg, order: mergeReg(l.order, r.order), bin: mergeBin(l.bin, r.bin) }, mergeExtra(l.extra, r.extra)) };
+    merged = { kind: 'column', value: withExtra<ColumnRec>({ id: l.id, name: name.reg, order: mergeReg(l.order, r.order), bin: mergeBin(l.bin, r.bin) }, mergeExtra(local, remote)) };
   } else if (local.kind === 'storyline') {
     const [l, r] = [local.value, remote.value as StorylineRec];
     const name = mergeText(l.name, r.name, null);
@@ -84,7 +99,7 @@ export function mergePlotRecord(local: PlotRecord, remote: PlotRecord): { merged
       kind: 'storyline',
       value: withExtra<StorylineRec>(
         { id: l.id, name: name.reg, colour: mergeReg(l.colour, r.colour), order: mergeReg(l.order, r.order), bin: mergeBin(l.bin, r.bin) },
-        mergeExtra(l.extra, r.extra),
+        mergeExtra(local, remote),
       ),
     };
   } else {
@@ -103,7 +118,7 @@ export function mergePlotRecord(local: PlotRecord, remote: PlotRecord): { merged
         into: mergeReg(l.into, r.into),
         bin: mergeBin(l.bin, r.bin),
       },
-      mergeExtra(l.extra, r.extra),
+      mergeExtra(local, remote),
     );
     const kinds = [title.clash, text.clash];
     if (kinds.includes('both')) clashes.push(`The happening “${value.title.v}” was changed on both devices. It now holds both versions.`);

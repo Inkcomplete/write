@@ -66,7 +66,8 @@ const appId = (v: unknown): string | undefined => (typeof v === 'string' && isAp
 /** A colour: a short lower-case word (a later build's colour is kept). */
 const colour = (v: unknown): string | undefined => (typeof v === 'string' && /^[a-z]{1,20}$/.test(v) ? v : undefined);
 /** A scene id or the id of another happening: what the app writes in a path (no slash, no white space), or null. */
-const ref = (v: unknown): string | null | undefined => (v === null ? null : typeof v === 'string' && /^[^/\s]{1,200}$/.test(v) ? v : undefined);
+export const isPlotRef = (v: unknown): v is string => typeof v === 'string' && /^[^/\s]{1,200}$/.test(v);
+const ref = (v: unknown): string | null | undefined => (v === null ? null : isPlotRef(v) ? v : undefined);
 const cell = (v: unknown): CellPlace | undefined => {
   if (!isMapping(v)) return undefined;
   const [column, rank] = [appId(v.column), number(v.rank)];

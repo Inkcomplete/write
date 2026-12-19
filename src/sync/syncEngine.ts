@@ -50,7 +50,7 @@ import type { NoteEvent } from '../notes/types';
 import { mergeWorldRecord } from './mergeWorld';
 import { parseWorldRecord, serializeWorldRecord } from '../world/records';
 import { mergePlotRecord } from './mergePlot';
-import { parsePlotRecord, serializePlotRecord } from '../plot/records';
+import { MAX_PLOT_RECORD_CHARS, parsePlotRecord, serializePlotRecord } from '../plot/records';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -878,7 +878,9 @@ class Pass {
     const mine = parseShareFile(path, local.text);
     const theirs = parseShareFile(path, got.text);
     if (!theirs) {
-      if (mine) return this.push(path, local, got.revision);
+      // Damaged there: put back. Too long for this version to read (another device's joins): left
+      // alone, so no text there is written over; this copy waits.
+      if (mine && got.text.length <= MAX_PLOT_RECORD_CHARS) return this.push(path, local, got.revision);
       if (!local.dirty && !isBlank(got.text) && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
       return;
     }
@@ -974,7 +976,9 @@ class Pass {
       return;
     }
     if (!theirs) {
-      if (mine) return this.push(path, local, got.revision);
+      // Damaged there: put back. Too long for this version to read (another device's joins): left
+      // alone, so no text there is written over; this copy waits.
+      if (mine && got.text.length <= MAX_PLOT_RECORD_CHARS) return this.push(path, local, got.revision);
       if (!local.dirty && !isBlank(got.text) && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
       return;
     }
@@ -1055,7 +1059,9 @@ class Pass {
       return;
     }
     if (!theirs) {
-      if (mine) return this.push(path, local, got.revision);
+      // Damaged there: put back. Too long for this version to read (another device's joins): left
+      // alone, so no text there is written over; this copy waits.
+      if (mine && got.text.length <= MAX_PLOT_RECORD_CHARS) return this.push(path, local, got.revision);
       if (!local.dirty && !isBlank(got.text) && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
       return;
     }

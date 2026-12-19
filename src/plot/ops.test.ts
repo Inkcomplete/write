@@ -253,6 +253,14 @@ describe('happenings', () => {
     expect(b.plot.happenings.get(h)!.sceneId).toBeNull();
   });
 
+  it('a scene id the file could not hold is refused; a text keeps its indentation', () => {
+    const { b, c1, mira } = spec();
+    const h = add(b, c1, mira, 'A', { text: '\n\n    Indented, as written.\n  ' });
+    expect(b.plot.happenings.get(h)!.text).toBe('    Indented, as written.');
+    expect(problem(() => linkScene(b.rec, h, 'a scene/with a slash', now()))).toBe('bad-scene');
+    expect(problem(() => addHappening(b.rec, { columnId: c1, storylineId: mira, title: 'B', sceneId: '' }, now(), nextId))).toBe('bad-scene');
+  });
+
   it('a waiting happening (its column or storyline cannot be read here) can be moved onto the board or removed', () => {
     const { b, c1, c2, mira, tov } = spec();
     const a = add(b, c1, mira, 'A');

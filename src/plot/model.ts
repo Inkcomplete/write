@@ -90,7 +90,7 @@ export interface Plot {
   /** Records that could not be read; records a later version wrote. */
   unreadable: number;
   newer: number;
-  /** The happenings in each cell of their home row, in order, keyed by cellKey. */
+  /** The happenings in each cell of their home row, in order, keyed by boardCellKey (storyline, column). */
   cells: Map<string, string[]>;
 }
 
@@ -98,7 +98,7 @@ const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const moment = (at: string): number => (regTime(at) === null ? -Infinity : Date.parse(at));
 
 /** The key of a cell (a storyline's row in a column) in Plot.cells. */
-export const cellKey = (storylineId: string, columnId: string): string => `${storylineId}|${columnId}`;
+export const boardCellKey = (storylineId: string, columnId: string): string => `${storylineId}|${columnId}`;
 
 /** The time every register of the item was last set, by a name of its own (a removal keeps the ones it saw under the same names). */
 export function stampsOf(r: PlotRecord): Record<string, string> {
@@ -214,8 +214,10 @@ export function plotFromRecords(rec: PlotRecords): Plot {
       sceneId: h.scene.v,
     };
     happenings.set(h.id, view);
-    const key = cellKey(home, view.columnId);
-    cells.set(key, [...(cells.get(key) ?? []), h.id]);
+    const key = boardCellKey(home, view.columnId);
+    const ids = cells.get(key);
+    if (ids) ids.push(h.id);
+    else cells.set(key, [h.id]);
   }
   for (const ids of cells.values()) ids.sort((a, b) => happenings.get(a)!.rank - happenings.get(b)!.rank || byId(a, b));
 
@@ -240,7 +242,7 @@ export function buildPlot(files: readonly { path: string; text: string }[]): Plo
 
 /** The happenings of one cell (in the row of `storylineId`, in `columnId`), in order: those whose home row it is. */
 export function cellOf(plot: Plot, storylineId: string, columnId: string): PlotHappening[] {
-  return (plot.cells.get(cellKey(storylineId, columnId)) ?? []).map((id) => plot.happenings.get(id)!);
+  return (plot.cells.get(boardCellKey(storylineId, columnId)) ?? []).map((id) => plot.happenings.get(id)!);
 }
 
 /**

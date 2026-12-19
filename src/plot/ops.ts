@@ -5,8 +5,8 @@
 // over: an item that has one is 'not-found'. Only the items a change touches are written, so two
 // devices changing different items never meet in one file (src/plot/types.ts).
 import { setReg } from '../world/registers';
-import { isRemoved, plotFromRecords, removalSeen, ticked, type Plot, type PlotRecords } from './model';
-import { newColumn, newHappening, newStoryline, oneLine } from './records';
+import { boardCellKey, isRemoved, plotFromRecords, removalSeen, ticked, type Plot, type PlotRecords } from './model';
+import { isPlotRef, newColumn, newHappening, newStoryline, oneLine } from './records';
 import { setText } from './textReg';
 import { MAX_HAPPENING_TEXT, MAX_HAPPENING_TITLE, MAX_PLOT_NAME, STORYLINE_COLOURS } from './types';
 import type { ColumnRec, HappeningRec, PlotRecord, Removal, StorylineColour, StorylineRec } from './types';
@@ -21,7 +21,8 @@ export type PlotProblem =
   | 'last-column'
   | 'no-storyline'
   | 'same-happening'
-  | 'other-column';
+  | 'other-column'
+  | 'bad-scene';
 
 /** A change that cannot be made; `problem` says which rule it broke. Nothing was written. */
 export class PlotError extends Error {
@@ -100,10 +101,18 @@ function checkTitle(title: string, now?: string): string {
   return v;
 }
 function checkText(text: string, now?: string): string {
-  const v = text.replace(/\r\n?/g, '\n').trim();
+  // Blank lines before and white space after go; the writer's indentation stays.
+  const v = text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
   const len = [...v].length;
   if (len > MAX_HAPPENING_TEXT && (now === undefined || len > [...now].length)) throw new PlotError('text-too-long');
   return v;
+}
+
+/** A scene id as a file can hold it (records.ts reads anything else as none). */
+function checkScene(sceneId: string | null | undefined): string | null {
+  if (sceneId === null || sceneId === undefined) return null;
+  if (!isPlotRef(sceneId)) throw new PlotError('bad-scene');
+  return sceneId;
 }
 
 const removed = <T extends PlotRecord>(r: T, at: Date): T => ({ ...r, value: { ...r.value, bin: setReg(r.value.bin, { gone: true, seen: removalSeen(r) }, at) } }) as T;
@@ -113,7 +122,7 @@ const hap = (value: HappeningRec): PlotRecord => ({ kind: 'happening', value });
 
 /** The happenings shown in one cell (home row `storylineId`, column `columnId`), in order, without `except`. */
 function cellRanks(plot: Plot, storylineId: string, columnId: string, except?: string): { id: string; order: number }[] {
-  return (plot.cells.get(`${storylineId}|${columnId}`) ?? []).filter((id) => id !== except).map((id) => ({ id, order: plot.happenings.get(id)!.rank }));
+  return (plot.cells.get(boardCellKey(storylineId, columnId)) ?? []).filter((id) => id !== except).map((id) => ({ id, order: plot.happenings.get(id)!.rank }));
 }
 
 // ---- columns ----
@@ -302,6 +311,7 @@ export function addHappening(
   storylineRec(rec, plot, input.storylineId);
   const title = checkTitle(input.title);
   const text = checkText(input.text ?? '');
+  const scene = checkScene(input.sceneId);
   const id = newId();
   const ranks = cellRanks(plot, input.storylineId, input.columnId);
   const writes: PlotRecord[] = [];
@@ -313,7 +323,7 @@ export function addHappening(
       writes.push(hap({ ...other, cell: setReg(other.cell, { column: other.cell.v.column, rank: o.order }, now) }));
     }
   }
-  writes.push(hap(newHappening(id, { title, text, column: input.columnId, rank, storylines: [input.storylineId], scene: input.sceneId ?? null }, now)));
+  writes.push(hap(newHappening(id, { title, text, column: input.columnId, rank, storylines: [input.storylineId], scene }, now)));
   return { writes, result: id };
 }
 
@@ -471,6 +481,7 @@ export function startStorylineHere(rec: PlotRecords, id: string, name: string, n
 /** Links a happening to a scene (or unlinks it, with null). False when nothing changed. */
 export function linkScene(rec: PlotRecords, id: string, sceneId: string | null, now: Date): PlotChange<boolean> {
   const h = happeningRec(rec, shown(rec), id);
+  checkScene(sceneId);
   if (h.scene.v === sceneId) return { writes: [], result: false };
   return { writes: [hap({ ...h, scene: setReg(h.scene, sceneId, now) })], result: true };
 }

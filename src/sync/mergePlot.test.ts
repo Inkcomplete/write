@@ -130,6 +130,12 @@ describe('mergePlotRecord', () => {
     expect((merged.value as HappeningRec).on).toEqual({ [S]: { v: false, at: at(3).toISOString() }, [T]: { v: true, at: at(4).toISOString() } });
   });
 
+  it('a key this version does not know, on both sides: the copy changed later gives it', () => {
+    const older = line({ ...baseLine, extra: { mood: 'old', a: 1 } });
+    const later = line({ ...baseLine, colour: setReg(baseLine.colour, 'red', at(5)), extra: { mood: 'new' } });
+    for (const [l, r] of [[older, later], [later, older]]) expect(mergePlotRecord(l!, r!).merged.value.extra).toEqual({ a: 1, mood: 'new' });
+  });
+
   it('keys this version does not know are kept from both sides', () => {
     const a = line({ ...baseLine, extra: { a: 1 } });
     const b = line({ ...baseLine, extra: { b: 2 } });
