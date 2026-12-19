@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { NoteDialog } from './NoteDialog';
+import { NoteDialog, draftKeyOf } from './NoteDialog';
 import { NoteLive } from './NoteLive';
 import { setStore } from './store';
 import { ProjectStore } from '../store/projectStore';
@@ -139,5 +139,14 @@ describe('NoteDialog', () => {
     ({ dialog } = openIt());
     expect(within(dialog).getByRole('textbox', { name: 'Note' })).toHaveValue('Half');
     expect(within(dialog).getByText('Your unsaved note is back.')).toBeInTheDocument();
+  });
+});
+
+describe('draft keys', () => {
+  it('a happening’s unsaved note is kept apart from its storyline’s', () => {
+    expect(draftKeyOf({ kind: 'plotline', id: 's1' })).toBe('new:plotline:s1');
+    expect(draftKeyOf({ kind: 'plotline', id: 's1', happening: 'h1' })).toBe('new:happening:h1');
+    expect(draftKeyOf({ kind: 'cell', scene: 'a', line: 'b' })).toBe('new:cell:a:b');
+    expect(draftKeyOf(null)).toBe('new:loose');
   });
 });

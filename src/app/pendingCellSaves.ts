@@ -1,7 +1,8 @@
-// Plot grid note saves that are still running. flushPendingSave waits for them (for a bounded time),
-// so the book lock is not let go, and an export or trash does not start, while a note is being written.
+// Storyline board saves of a happening's title or text that are still running (src/app/keptEdits.ts).
+// flushPendingSave waits for them (for a bounded time), so the book lock is not let go, and an export
+// or trash does not start, while one is being written.
 interface Running {
-  /** Called if the save is still not done when a flush gives up waiting: the note goes to the kept store. */
+  /** Called if the save is still not done when a flush gives up waiting: the words go to the kept store. */
   onStuck(): void;
 }
 const running = new Map<Promise<unknown>, Running>();
@@ -15,7 +16,7 @@ export function trackCellSave<T>(save: Promise<T>, onStuck: () => void): Promise
   return save;
 }
 
-/** Resolves when the running note saves are done, or after CELL_SAVE_WAIT_MS: then the stuck ones are kept and let go. */
+/** Resolves when the running saves are done, or after CELL_SAVE_WAIT_MS: then the stuck ones are kept and let go. */
 export async function cellSavesSettled(): Promise<void> {
   if (!running.size) return;
   let timer: ReturnType<typeof setTimeout> | undefined;

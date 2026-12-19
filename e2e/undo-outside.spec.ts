@@ -173,17 +173,19 @@ test('an imported scene opens with nothing to undo', async ({ page }) => {
   await undoIn(page, page.getByLabel('Scene title'), text);
 });
 
-test('undo in the plot grid, Procrastinote and Settings leaves the scene text as it was', async ({ page }) => {
+test('undo in the storyline board, Procrastinote and Settings leaves the scene text as it was', async ({ page }) => {
   const text = await bookWithTypedScene(page);
   const sceneUrl = page.url();
   await page.waitForTimeout(800);
 
-  await page.getByRole('link', { name: /plot grid/i }).click();
-  await page.getByRole('button', { name: 'Add plot line' }).click();
-  const line = page.getByRole('textbox', { name: 'Plot line name' });
+  await page.getByRole('link', { name: /storylines/i }).click();
+  await page.getByRole('button', { name: 'Add column' }).click();
+  await page.getByRole('textbox', { name: 'Column name' }).press('Enter');
+  await page.getByRole('button', { name: 'Add storyline' }).click();
+  const line = page.getByRole('textbox', { name: 'Storyline name' });
   await line.fill('Debt');
   await line.press('Enter');
-  await page.getByRole('button', { name: /^Debt, .*: empty$/ }).first().click();
+  await page.getByRole('button', { name: /^Add a happening to “Debt” in / }).click();
   await page.keyboard.type('Owes Kell.');
   await undoRedo(page);
   await page.keyboard.press('Escape');

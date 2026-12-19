@@ -33,7 +33,7 @@ describe('book header (step 6b)', () => {
     expect(within(views).getAllByRole('link').map((a) => a.textContent)).toEqual([
       'Write',
       'Make a Scene · corkboard',
-      'Plotris · plot grid',
+      'Plotris · storylines',
       'Rule the World · world building',
       'Procrastinote · notes',
     ]);

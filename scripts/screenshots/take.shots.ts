@@ -340,13 +340,14 @@ test('corkboard.png', async () => {
 
 test('plot-grid.png plotris-game.png', async () => {
   await book();
-  await page.getByRole('link', { name: 'Plotris plot grid' }).first().click();
-  const heading = page.getByRole('heading', { name: 'Plotris plot grid', level: 2 });
+  await page.getByRole('link', { name: 'Plotris storylines' }).first().click();
+  const heading = page.getByRole('heading', { name: 'Plotris storylines', level: 2 });
   await expect(heading).toBeVisible();
+  await expect(page.locator('svg.sl-lines path').first()).toBeAttached();
   await snap('plot-grid.png');
   await site('plot-grid.jpg', async () => {
     await page.goto(`./#/p/${demo.novel}/plot`);
-    await expect(page.getByRole('heading', { name: 'Plotris plot grid', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Plotris storylines', level: 2 })).toBeVisible();
   });
 
   // The game: a few pieces dropped by hand, with the clock still, so nothing falls on its own.

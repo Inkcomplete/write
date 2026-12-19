@@ -14,6 +14,8 @@ import { boardFilePath, cardPlacingPath, cardTextPath } from '../project/paths';
 import { parseCardFile, serializeCardFile } from '../world/cardFile';
 import { newBoardFile, newPlacing, serializeWorldRecord } from '../world/records';
 import type { Placing } from '../world/types';
+import { columnPath, happeningPath, inPlotFolder, storylinePath } from '../project/paths';
+import { newColumn, serializePlotRecord } from '../plot/records';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -865,5 +867,56 @@ describe('the world in a zip (Rule the World)', () => {
     expect(names.filter((p) => p.startsWith('world'))).toEqual([]);
     const id2 = await importZip(store, await exportZip(store, id));
     expect((await store.filePaths(id2)).filter((p) => p.startsWith('world'))).toEqual([]);
+  });
+});
+
+describe('the storyline board in a zip (Plotris storylines)', () => {
+  const plotOf = async (store: ProjectStore, id: string) => new Map((await store.plotFiles(id)).map((f) => [f.path, f.text]));
+
+  it('a book with a board zips and imports to the same plot files, byte for byte; a later build’s record too', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const c = await store.addPlotColumn(id, { name: 'Opening' });
+    const s = await store.addStoryline(id, { name: 'Mira' });
+    const h = await store.addHappening(id, { columnId: c, storylineId: s, title: 'Leaves home', text: 'é — 😀 日本' });
+    await store.removeHappening(id, await store.addHappening(id, { columnId: c, storylineId: s, title: 'Removed' }));
+    await store.writeRawFile(id, columnPath('c0000000000z'), (await store.plotFiles(id)).find((f) => f.path === columnPath(c))!.text.replaceAll(c, 'c0000000000z').replace('"formatVersion": 1', '"formatVersion": 2'));
+    const texts = await plotOf(store, id);
+    expect(texts.size).toBe(5);
+    const files = unzipSync(await exportZip(store, id));
+    for (const [path, text] of texts) expect(strFromU8(files[path]!), path).toBe(text);
+    const id2 = await importZip(store, await exportZip(store, id));
+    expect(await plotOf(store, id2)).toEqual(texts);
+    void h;
+  });
+
+  it('a plot/ entry that is not a record, or whose record does not read as itself, is skipped without a word', async () => {
+    const store = await fresh();
+    const good = serializePlotRecord({ kind: 'column', value: newColumn('c00000000001', 'Opening', 1, new Date('2026-12-19T10:00:00Z')) });
+    const id = await importZip(
+      store,
+      zipSync({
+        'project.json': strToU8(manifestText()),
+        'plot/readme.md': strToU8('mine'),
+        'plot/.DS_Store': strToU8('x'),
+        'plot/c00000000001.json': strToU8(good),
+        'plot/a/c00000000001.column.json': strToU8(good),
+        [columnPath('c00000000002')]: strToU8(good),
+        [storylinePath('c00000000001')]: strToU8(good),
+        [happeningPath('h00000000001')]: strToU8('{ not json'),
+        [happeningPath('h00000000002')]: new Uint8Array([0xff, 0xfe, 0x00, 0x80]),
+        [columnPath('c00000000001')]: strToU8(good),
+      }),
+    );
+    expect([...(await plotOf(store, id)).keys()]).toEqual([columnPath('c00000000001')]);
+  });
+
+  it('a book with no board zips exactly as before, and none is made by importing', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const names = Object.keys(unzipSync(await exportZip(store, id)));
+    expect(names.filter((p) => inPlotFolder(p))).toEqual([]);
+    const id2 = await importZip(store, await exportZip(store, id));
+    expect(await store.plotFiles(id2)).toEqual([]);
   });
 });

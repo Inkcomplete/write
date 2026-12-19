@@ -56,6 +56,15 @@
   --label-violet-fg: #55308a;
   --label-grey-bg: #e6eaeb;
   --label-grey-fg: #3b464b;
+  /* Storyline colours (Plotris storylines): lines, dots and card edges; each at least 3:1 on --surface (storylineColours.test.ts). */
+  --line-teal: #0f7a72;
+  --line-amber: #a76400;
+  --line-red: #c62828;
+  --line-blue: #2a5fc4;
+  --line-violet: #7b49c9;
+  --line-green: #2e7d32;
+  --line-pink: #c2185b;
+  --line-grey: #66737a;
   /* Post-it notes (plan D16): a paper, its text and its edge per colour; every text pair is at least 4.5:1 (postitColours.test.ts). */
   --postit-yellow-bg: #fff4b8;
   --postit-yellow-fg: #3d3300;
@@ -147,6 +156,14 @@
     --label-violet-fg: #d4bff5;
     --label-grey-bg: #2a3336;
     --label-grey-fg: #c9d2d4;
+    --line-teal: #4fd1c5;
+    --line-amber: #f2b441;
+    --line-red: #ff8a80;
+    --line-blue: #82aaff;
+    --line-violet: #c39cff;
+    --line-green: #7ed67f;
+    --line-pink: #ff86b8;
+    --line-grey: #a3b0b4;
     --postit-yellow-bg: #3d3714;
     --postit-yellow-fg: #f6e8a6;
     --postit-yellow-edge: #6b6024;
@@ -208,6 +225,14 @@
   --label-violet-fg: #d4bff5;
   --label-grey-bg: #2a3336;
   --label-grey-fg: #c9d2d4;
+  --line-teal: #4fd1c5;
+  --line-amber: #f2b441;
+  --line-red: #ff8a80;
+  --line-blue: #82aaff;
+  --line-violet: #c39cff;
+  --line-green: #7ed67f;
+  --line-pink: #ff86b8;
+  --line-grey: #a3b0b4;
   --postit-yellow-bg: #3d3714;
   --postit-yellow-fg: #f6e8a6;
   --postit-yellow-edge: #6b6024;
@@ -537,7 +562,7 @@ input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
 @media (forced-colors: active) {
   .view-tabs a[aria-current='page'] { border: 2px solid Highlight; }
 }
-/* A module named as a destination: “Plotris · plot grid”, the plain word quieter. */
+/* A module named as a destination: “Plotris · storylines”, the plain word quieter. */
 .module-plain { color: var(--muted); font-weight: 400; }
 .view-tabs .module-plain { font-size: var(--text-md); }
 /* An empty state's one dry line, above the plain instruction. */
@@ -1215,68 +1240,131 @@ button.storage-info-more:hover:not(:disabled) { background: none; color: inherit
 .procrastinote-adding { max-width: 480px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface); }
 
 /* ---------- Plot grid ---------- */
-.plot-grid { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1280px; margin: 0 auto; min-width: 0; }
+/* Plotris · storylines: the storyline board. Columns are where in the book; each row is a storyline,
+   its name kept in view when the board scrolls sideways; each card is a happening. The lines run in
+   an SVG under the cards and are decoration only (each card names its storylines). */
+.storyline-board { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 1440px; margin: 0 auto; min-width: 0; }
 .plot-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .plot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.plot-template { display: flex; align-items: center; gap: 8px; font-size: var(--text-md); }
-.plot-template select { width: auto; }
 .plot-hint, .plot-empty { color: var(--muted); }
-.plot-scroll { position: relative; overflow: auto; max-height: max(360px, calc(100vh - 190px)); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-width: 100%; }
-/* Room for the plot line menu (six items with a note on the line, Task 9). */
-.plot-grid.menu-open .plot-scroll { min-height: 370px; }
-.plot-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: var(--text-sm); }
-.plot-table th, .plot-table td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: top; text-align: left; padding: 0; background: var(--surface); }
-.plot-table tr:last-child > * { border-bottom: 0; }
-.plot-table th:last-child, .plot-table td:last-child { border-right: 0; }
-.plot-table thead th { font-weight: 600; font-size: var(--text-sm); color: var(--fg-soft); background: var(--surface-sunk); padding: 8px 10px; }
-.plot-table thead th { position: sticky; top: 0; z-index: 3; }
-.plot-table thead th.plot-scene-head { z-index: 5; }
-.plot-scene-head, .plot-scene { position: sticky; left: 0; z-index: 2; width: 220px; min-width: 220px; max-width: 220px; box-shadow: 1px 0 0 var(--border); }
-.plot-scene { padding: 8px 10px; font-weight: 500; font-size: var(--text-md); overflow-wrap: anywhere; }
-.plot-num { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.plot-beat-head, .plot-beat { min-width: 170px; width: 170px; }
-.plot-beat { padding: 6px; }
-.plot-beat select { font-size: var(--text-sm); min-height: var(--control); padding: 0 6px; }
-.plot-line-head { min-width: 180px; width: 180px; }
-.plot-line-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.plot-line-title { overflow-wrap: anywhere; }
-.plot-line-top input { min-height: var(--control); font-size: var(--text-sm); }
-.plot-line-menu { min-width: var(--control); min-height: var(--control); padding: 0; flex: none; }
-.plot-menu { position: absolute; z-index: 6; right: 4px; top: calc(100% - 4px); display: flex; flex-direction: column; gap: 4px; min-width: 170px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); font-weight: 500; }
+.sl-said { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 0; }
+.sl-said p { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.sl-said p:empty { display: none; }
+.sl-said button { min-height: 32px; padding: 0 12px; font-size: var(--text-sm); }
+.sl-scroll { position: relative; overflow: auto; max-height: max(420px, calc(100vh - 200px)); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-width: 100%; }
+/* Room for the longest menu (a happening's, eleven items). */
+.storyline-board.menu-open .sl-scroll { min-height: 520px; }
+.sl-lines { position: absolute; top: 0; left: 0; z-index: 1; pointer-events: none; overflow: visible; }
+.sl-line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.sl-table { position: relative; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); }
+.sl-table th, .sl-table td { vertical-align: top; text-align: left; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.sl-table tbody tr:last-child > * { border-bottom: 0; }
+.sl-table thead th { position: sticky; top: 0; z-index: 4; background: var(--surface-sunk); font-weight: 600; color: var(--fg-soft); }
+.sl-corner, .sl-row-head { position: sticky; left: 0; width: 190px; min-width: 190px; max-width: 190px; box-shadow: 1px 0 0 var(--border); }
+.sl-table thead th.sl-corner { z-index: 6; vertical-align: middle; }
+.sl-row-head { z-index: 3; background: var(--surface); color: var(--fg); font-weight: 600; font-size: var(--text-md); }
+.sl-row-head.menu-open, .sl-col-head.menu-open { z-index: 8; }
+.sl-col-head { min-width: 230px; width: 230px; }
+.sl-cell { min-width: 230px; width: 230px; background: transparent; }
+.sl-cell.drop-target, .sl-col-head.drop-target, .sl-row-head.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.sl-head-top { display: flex; align-items: center; gap: 4px; }
+.sl-head-name { flex: 1; min-width: 0; overflow-wrap: break-word; }
+/* In a tall row the storyline's name and ⋯ stay in view below the column headings as the board scrolls. */
+.sl-row-head .sl-head-top { position: sticky; top: 68px; }
+.sl-head-top input { min-height: var(--control); font-size: var(--text-sm); min-width: 0; flex: 1; }
+.sl-handle { flex: none; min-width: 28px; min-height: var(--control); padding: 0; border: 0; background: transparent; color: var(--muted); cursor: grab; touch-action: none; }
+.sl-handle:hover { color: var(--fg); background: var(--hover); }
+.sl-menu-button { flex: none; min-width: var(--control); min-height: var(--control); padding: 0; }
+.sl-head-top .postit-count { flex: none; }
+.plot-menu { position: absolute; z-index: 6; right: 4px; top: calc(100% - 4px); display: flex; flex-direction: column; gap: 4px; min-width: 190px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); font-weight: 500; font-size: var(--text-sm); color: var(--fg); }
 .plot-menu button { justify-content: flex-start; white-space: normal; text-align: left; }
-.plot-cell { min-width: 180px; width: 180px; }
-.plot-cell-btn { display: block; width: 100%; min-height: var(--control); height: 100%; padding: 8px 10px; border: 0; border-radius: 0; background: transparent; font-size: var(--text-sm); font-weight: 400; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; justify-content: flex-start; align-items: flex-start; overflow: hidden; scroll-margin: 64px 0 0 230px; }
-.plot-cell-text { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; width: 100%; }
-.plot-editor textarea { scroll-margin: 64px 0 0 230px; }
-.plot-cell-btn.empty { color: var(--muted); }
-.plot-cell-btn:focus-visible { outline-offset: -3px; }
-.plot-cell:has(.plot-editor) { min-width: 260px; }
-.plot-editor { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
-.plot-editor textarea { font-size: var(--text-sm); min-height: 72px; resize: vertical; }
+.sl-colours { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 2px; }
+.sl-colours .sl-colour { width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--border-strong); }
+.sl-colours .sl-colour[aria-pressed='true'] { box-shadow: 0 0 0 3px var(--fg); }
+.sl-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.sl-card { position: relative; z-index: 2; background: var(--surface); border: 1px solid var(--border-strong); border-left: 5px solid var(--line-grey); border-radius: var(--radius); padding: 2px 6px 8px 6px; box-shadow: 0 1px 2px rgb(27 36 40 / 0.08); }
+.sl-card.menu-open { z-index: 7; }
+.sl-card.dragging { opacity: 0.4; }
+.sl-card.drop-target { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.sl-card-top { display: flex; align-items: flex-start; gap: 2px; }
+.sl-card-top .postit-count { flex: none; margin-top: 12px; }
+.sl-card-title { flex: 1; min-width: 0; margin: 0; font-size: var(--text-md); font-weight: 600; line-height: 1.3; }
+.sl-card-title button { display: block; width: 100%; min-height: var(--control); padding: 10px 2px; border: 0; background: transparent; color: var(--fg); font: inherit; font-weight: 600; text-align: left; white-space: normal; overflow-wrap: anywhere; justify-content: flex-start; }
+.sl-card-title button:hover { text-decoration: underline; background: transparent; }
+.sl-card-text { margin: 0 0 6px; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.sl-on { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; font-size: var(--text-xs); color: var(--fg-soft); }
+.sl-on-name { display: inline-flex; align-items: center; gap: 5px; }
+.sl-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--line-grey); }
+.sl-swatch { flex: none; width: 12px; height: 12px; border-radius: 3px; background: var(--line-grey); }
+.sl-scene { margin: 6px 0 0; font-size: var(--text-xs); overflow-wrap: anywhere; }
+.sl-add { position: relative; z-index: 2; display: flex; width: 100%; min-height: 32px; margin-top: 10px; border: 1px dashed var(--border-strong); background: var(--surface); color: var(--muted); font-size: var(--text-md); }
+.sl-add:hover { color: var(--fg); border-color: var(--accent); }
+.sl-cell:not(:hover):not(:focus-within) .sl-cards + .sl-add { opacity: 0.55; }
+.sl-add-field, .sl-editor { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.sl-editor { margin-top: 4px; border: 0; padding: 4px 0 0; }
+.sl-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-xs); font-weight: 600; color: var(--fg-soft); }
+.sl-field input, .sl-field textarea { font-size: var(--text-sm); font-weight: 400; color: var(--fg); }
+.sl-field textarea { min-height: 72px; resize: vertical; }
+.sl-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sl-editor-actions button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.sl-drag-chip { display: inline-block; max-width: 240px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); color: var(--fg); font-weight: 600; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; cursor: grabbing; }
+.sl-dialog { max-width: 520px; }
+.sl-ticks { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+.sl-ticks legend { font-weight: 600; margin-bottom: 4px; }
+.sl-tick { display: flex; align-items: center; gap: 8px; min-height: 32px; overflow-wrap: anywhere; }
+.sl-waiting { display: flex; flex-direction: column; gap: 8px; max-width: 70ch; }
+.sl-waiting h3 { font-size: var(--text-md); margin: 0; }
+.sl-waiting ul { display: flex; flex-direction: column; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.sl-waiting-item { padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.sl-waiting-title { margin: 0 0 4px; font-weight: 600; overflow-wrap: anywhere; }
+.sl-waiting-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sl-waiting-actions button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); white-space: normal; text-align: left; }
+.sl-c-teal, .sl-home-teal { --sl: var(--line-teal); }
+.sl-c-amber, .sl-home-amber { --sl: var(--line-amber); }
+.sl-c-red, .sl-home-red { --sl: var(--line-red); }
+.sl-c-blue, .sl-home-blue { --sl: var(--line-blue); }
+.sl-c-violet, .sl-home-violet { --sl: var(--line-violet); }
+.sl-c-green, .sl-home-green { --sl: var(--line-green); }
+.sl-c-pink, .sl-home-pink { --sl: var(--line-pink); }
+.sl-c-grey, .sl-home-grey { --sl: var(--line-grey); }
+.sl-dot, .sl-swatch, .sl-colours .sl-colour { background: var(--sl, var(--line-grey)); }
+.sl-card { border-left-color: var(--sl, var(--line-grey)); }
+.sl-stroke-teal { stroke: var(--line-teal); }
+.sl-stroke-amber { stroke: var(--line-amber); }
+.sl-stroke-red { stroke: var(--line-red); }
+.sl-stroke-blue { stroke: var(--line-blue); }
+.sl-stroke-violet { stroke: var(--line-violet); }
+.sl-stroke-green { stroke: var(--line-green); }
+.sl-stroke-pink { stroke: var(--line-pink); }
+.sl-stroke-grey { stroke: var(--line-grey); }
 .plot-note-hint { font-size: var(--text-xs); color: var(--muted); }
 .plot-note-error { font-size: var(--text-sm); color: var(--danger); }
 .plot-orphan { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 520px; padding: 8px; border: 1px solid var(--danger); border-radius: var(--radius); background: var(--surface); }
 .plot-orphan-item { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; align-self: stretch; }
 .plot-orphan-item textarea { font-size: var(--text-sm); }
 @media (max-width: 760px) {
-  .plot-scene-head, .plot-scene { width: 130px; min-width: 130px; max-width: 130px; }
-  .plot-cell-btn, .plot-editor textarea { scroll-margin-left: 140px; }
-  .plot-grid { padding-left: 12px; padding-right: 12px; }
+  .storyline-board { padding-left: 12px; padding-right: 12px; }
+  .sl-corner, .sl-row-head { width: 120px; min-width: 120px; max-width: 120px; padding-left: 6px; padding-right: 6px; }
+  .sl-row-head { font-size: var(--text-sm); }
+  .sl-row-head .sl-handle { display: none; }
+  /* The name has the header's whole width, wrapping between words; its colour and ⋯ go below it. */
+  .sl-row-head .sl-head-top { flex-wrap: wrap; row-gap: 2px; }
+  .sl-row-head .sl-head-name { order: -1; flex: 1 0 100%; }
+  .sl-row-head .sl-menu-button { margin-left: auto; }
+  .sl-col-head, .sl-cell { width: 200px; min-width: 200px; }
+  .sl-card-title button, .sl-handle { scroll-margin-left: 130px; }
 }
-.plot-noticed { display: flex; flex-direction: column; gap: 6px; max-width: 70ch; }
-.plot-noticed h3 { font-size: var(--text-md); margin: 0; }
-.plot-noticed ul { display: flex; flex-direction: column; gap: 6px; list-style: none; padding: 0; margin: 0; }
-.plot-noticed li { padding: 8px 12px; background: var(--warn-bg); color: var(--warn-fg); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
-.plot-noticed a { color: inherit; text-decoration: underline; }
-/* A quiet stretch: a warn tint plus a diagonal hatch and a solid left edge, so colour is not the only signal. */
-.plot-table td.plot-gap {
-  background-color: var(--warn-bg);
-  background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--warn-fg) 22%, transparent) 6px 7px);
-  box-shadow: inset 3px 0 0 var(--warn-fg);
+/* Forced colours: the lines and edges take the text colour; the colour dots keep their colour, as
+   their storyline is also named in words. */
+@media (forced-colors: active) {
+  .sl-line { stroke: CanvasText; }
+  .sl-dot, .sl-swatch, .sl-colours .sl-colour { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .sl-card { border-left-color: CanvasText; }
+  .sl-cell.drop-target, .sl-card.drop-target { outline-color: Highlight; }
 }
-.plot-gap .plot-cell-btn.empty { color: var(--warn-fg); }
-/* Forced colours drop backgrounds and shadows: a dashed outline keeps the mark. */
-@media (forced-colors: active) { .plot-table td.plot-gap { outline: 2px dashed CanvasText; outline-offset: -3px; } }
+@media (prefers-reduced-motion: reduce) {
+  .sl-card { transition: none !important; }
+}
 
 /* ---------- Labels and the complete mark ---------- */
 /* A pill always carries the label's name, so colour is never the only signal. */
@@ -1341,10 +1429,9 @@ button.storage-info-more:hover:not(:disabled) { background: none; color: inherit
 .note-page-note { color: var(--fg-soft); font-weight: 600; }
 .cork-section { font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
 
-/* Corkboard and plot grid */
+/* Corkboard */
 .cork-group h3 .label-pills { margin-left: 4px; }
 .cork-card > .label-pills { margin-top: -2px; }
-.plot-scene .label-pills { margin-top: 4px; display: flex; }
 
 /* The Labels… dialog, Manage labels and the scene card's labels */
 .label-choices, .label-rows, .card-labels ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -1514,12 +1601,7 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
   font-weight: 600;
   line-height: 1;
 }
-/* Notes on the plot grid and corkboard cards (Task 9). Nothing here applies without a note. */
-.plot-cell-btn:has(.postit-count) { position: relative; padding-right: 32px; }
-.plot-cell-btn .postit-count { position: absolute; top: 6px; right: 6px; }
-.plot-line-top .postit-count { flex: none; margin-left: auto; }
-.plot-editor-notes { display: flex; flex-wrap: wrap; gap: 6px; }
-.plot-editor-notes button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+/* Notes on corkboard cards (Task 9). Nothing here applies without a note. */
 .cork-card-top:has(.postit-count) .cork-status { margin-left: auto; }
 .cork-card-top .postit-count { flex: none; }
 .cork-postits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -1807,17 +1889,6 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .theme-options input { flex: none; width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
 .theme-choice .help { margin: 0; font-size: var(--text-sm); }
 
-/* About the beats: an “i” in a ring beside the Beat template chooser, and its dialog. */
-.beats-help { display: inline-flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; padding: 0; border-radius: 50%; border-color: transparent; background: none; color: var(--fg-soft); }
-.beats-help:hover { color: var(--accent-strong); background: var(--hover); }
-.beats-dialog { max-width: 620px; }
-.beats-choice { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
-.beats-choice button { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }
-.beats-choice button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); font-weight: 600; }
-.beats-origin { margin: 0 0 12px; color: var(--fg-soft); }
-.beats-list { margin: 0; display: flex; flex-direction: column; gap: 10px; }
-.beats-list dt { font-weight: 600; }
-.beats-list dd { margin: 2px 0 0; }
 
 /* The scene card in place on the corkboard: a dialog on a desktop, a full-screen sheet at phone width. */
 .card-dialog { max-width: 560px; }
@@ -2315,8 +2386,8 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .plotris-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .plotris-pad button { min-height: 44px; min-width: 44px; padding: 0 6px; touch-action: manipulation; }
 .plotris-note { margin: 0; font-size: var(--text-sm); }
-.plot-grid h2:focus { outline: none; }
-.plot-grid h2:focus-visible { outline: 2px solid var(--accent); }
+.storyline-board h2:focus { outline: none; }
+.storyline-board h2:focus-visible { outline: 2px solid var(--accent); }
 
 /* ---------- Pinned Sideworld entries (brief: sideworld-menu) ---------- */
 /* Floating over the Write view, not modal. z-index 3–5: under the binder's menus (6), the other menus and the dialogs (10+). */

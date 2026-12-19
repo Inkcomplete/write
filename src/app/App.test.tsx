@@ -59,8 +59,8 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Make a Scene corkboard' })).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'Binder' })).toBeNull();
     expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /corkboard/i })).toHaveAttribute('aria-current', 'page');
-    await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /plot grid/i }));
-    expect(await screen.findByRole('heading', { name: 'Plotris plot grid' })).toBeVisible();
+    await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /storylines/i }));
+    expect(await screen.findByRole('heading', { name: 'Plotris storylines' })).toBeVisible();
     expect(location.hash).toBe(`#/p/${id}/plot`);
     await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Procrastinote notes' }));
     const notes = await screen.findByRole('heading', { level: 2, name: 'Procrastinote notes' });

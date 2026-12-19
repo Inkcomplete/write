@@ -3,8 +3,10 @@ import Modal from './Modal';
 import { announceNote, NOTE_SAVE_FAILED } from './NoteLive';
 import { BIBLE_GROUP_LABELS } from './bibleLabels';
 import { bookShapeNow } from './bookShape';
-import { targetParam } from './router';
-import { notePageIds, sceneIds } from '../project/binder';
+import { noteKey } from './noteCounts';
+import { storylineRun } from '../plot/model';
+import { plotNoteHome } from '../plot/notes';
+import { sceneIds } from '../project/binder';
 import { BIBLE_TYPES } from '../project/types';
 import type { BinderNode } from '../project/types';
 import { onText, type BookShape } from '../notes/place';
@@ -13,14 +15,14 @@ import type { Note } from '../notes/fold';
 import type { NoteTarget } from '../notes/types';
 
 /** The kinds of thing a note can be attached to (preflight F6), in the dialog's order. */
-export type AttachKind = 'scene' | 'folder' | 'entry' | 'plotline' | 'cell' | 'loose';
+export type AttachKind = 'scene' | 'folder' | 'entry' | 'plotline' | 'happening' | 'loose';
 
 const KINDS: [AttachKind, string][] = [
   ['scene', 'A scene or sketchpad'],
   ['folder', 'A chapter or section'],
   ['entry', 'A story bible entry'],
-  ['plotline', 'A plot line'],
-  ['cell', 'A plot grid cell'],
+  ['plotline', 'A storyline'],
+  ['happening', 'A happening'],
   ['loose', 'Nothing: make it a loose note'],
 ];
 
@@ -34,11 +36,12 @@ export function attachChoices(book: BookShape): {
   scenes: Item[];
   folders: Item[];
   entries: { group: string; items: Item[] }[];
+  /** The storylines of the board, top to bottom. */
   lines: Item[];
-  gridScenes: Item[];
+  /** The happenings of the board, row by row and left to right: `Title · Column`. */
+  happenings: Item[];
 } {
   const live = new Set(book.index.map((e) => e.id));
-  const pages = notePageIds(book.index);
   const scenes = sceneIds(book.binder)
     .filter((id) => live.has(id))
     .map((id) => ({ id, name: onText({ kind: 'scene', id }, book) }));
@@ -55,26 +58,39 @@ export function attachChoices(book: BookShape): {
     group: BIBLE_GROUP_LABELS[type],
     items: book.bible.filter((e) => e.type === type).map((e) => ({ id: e.id, name: onText({ kind: 'entry', id: e.id }, book) })),
   })).filter((g) => g.items.length > 0);
-  const lines = book.plotLines.map((l) => ({ id: l.id, name: l.title }));
-  // The plot grid's rows: the scenes of the book, note pages left out.
-  const gridScenes = scenes.filter((s) => !pages.has(s.id));
-  return { scenes, folders, entries, lines, gridScenes };
+  const plot = book.plot;
+  const lines = plot ? plot.storylines.map((l) => ({ id: l.id, name: l.name })) : [];
+  const columnName = new Map(plot?.columns.map((c) => [c.id, c.name]) ?? []);
+  const happenings = plot
+    ? plot.storylines.flatMap((s) =>
+        storylineRun(plot, s.id)
+          .filter((h) => h.home === s.id)
+          .map((h) => ({ id: h.id, name: `${h.title} · ${columnName.get(h.columnId) ?? ''}` })),
+      )
+    : [];
+  return { scenes, folders, entries, lines, happenings };
 }
 
-/** Where the note is now, as the dialog's starting choice. */
-function startOf(note: Note): { kind: AttachKind; id: string; line: string } {
+/**
+ * Where the note is now, as the dialog's starting choice. An old plot grid cell's: the happening
+ * carried over from it, or, when that is not on the board (not yet carried over, or gone), the cell's scene (never "make it loose",
+ * which would drop where it was at one press of Attach).
+ */
+function startOf(note: Note, book: BookShape): { kind: AttachKind; id: string } {
   const t = note.target;
-  if (!t) return { kind: 'loose', id: '', line: '' };
-  if (t.kind === 'cell') return { kind: 'cell', id: t.scene, line: t.line };
-  return { kind: t.kind, id: t.id, line: '' };
+  if (!t) return { kind: 'loose', id: '' };
+  const home = book.plot ? plotNoteHome(t, book.plot) : null;
+  if (home && (home.kind !== 'happening' || book.plot!.happenings.has(home.id))) return { kind: home.kind === 'happening' ? 'happening' : 'plotline', id: home.id };
+  if (t.kind === 'cell') return { kind: 'scene', id: t.scene };
+  return { kind: t.kind, id: t.id };
 }
 
-/** The same thing (words within it aside): attaching a note to what it is on already writes nothing. */
-const sameTarget = (a: NoteTarget | null, b: NoteTarget | null): boolean => (!a || !b ? a === b : targetParam(a) === targetParam(b));
+/** The same thing (words within it aside, an old cell and its happening alike): attaching a note to what it is on already writes nothing. */
+const sameTarget = (a: NoteTarget | null, b: NoteTarget | null, book: BookShape): boolean => (!a || !b ? a === b : noteKey(a, book.plot) === noteKey(b, book.plot));
 
 /**
  * `Attach to…` (preflight F6, Task 9b): moves a note onto a scene or note page, a chapter or section,
- * a story bible entry, a plot line, a plot grid cell, or makes it loose. One `attach` event, a new
+ * a story bible entry, a storyline or a happening of the storyline board, or makes it loose. One `attach` event, a new
  * file under notes/; nothing else is written. A note moved elsewhere leaves its words behind (it
  * becomes a note on the whole of its new target); choosing what it is on already writes nothing.
  * Focus goes back to `Attach to…`, or, when the post-it has left the list, to the next one there.
@@ -83,13 +99,13 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
   const id = useId();
   const book = useMemo(bookShapeNow, []);
   const choices = useMemo(() => attachChoices(book), [book]);
-  const start = startOf(note);
+  const start = startOf(note, book);
   const has: Record<AttachKind, boolean> = {
     scene: choices.scenes.length > 0,
     folder: choices.folders.length > 0,
     entry: choices.entries.length > 0,
     plotline: choices.lines.length > 0,
-    cell: choices.lines.length > 0 && choices.gridScenes.length > 0,
+    happening: choices.happenings.length > 0,
     loose: true,
   };
   const [kind, setKind] = useState<AttachKind>(has[start.kind] ? start.kind : (KINDS.find(([k]) => has[k])![0]));
@@ -101,11 +117,10 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
       return all.some((s) => s.id === start.id) ? start.id : (all[0]?.id ?? '');
     }
     if (k === 'plotline') return choices.lines.some((s) => s.id === start.id) ? start.id : (choices.lines[0]?.id ?? '');
-    if (k === 'cell') return choices.gridScenes.some((s) => s.id === start.id) ? start.id : (choices.gridScenes[0]?.id ?? '');
+    if (k === 'happening') return choices.happenings.some((s) => s.id === start.id) ? start.id : (choices.happenings[0]?.id ?? '');
     return '';
   };
   const [item, setItem] = useState(() => firstOf(kind));
-  const [line, setLine] = useState(() => (choices.lines.some((l) => l.id === start.line) ? start.line : (choices.lines[0]?.id ?? '')));
   // The post-it it was opened from, and its `Attach to…` button, where focus goes back.
   const [{ article, opener }] = useState(() => {
     const active = document.activeElement as HTMLElement | null;
@@ -138,8 +153,10 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
     switch (kind) {
       case 'loose':
         return null;
-      case 'cell':
-        return { kind: 'cell', scene: item, line };
+      case 'happening': {
+        const h = book.plot?.happenings.get(item);
+        return h ? { kind: 'plotline', id: h.home, happening: h.id } : null;
+      }
       case 'scene':
       case 'folder':
       case 'entry':
@@ -151,7 +168,7 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
   const attach = async () => {
     if (sending.current) return;
     const to = target();
-    if (sameTarget(to, note.target)) return onClose();
+    if (sameTarget(to, note.target, book)) return onClose();
     // Where focus goes if the post-it leaves its list: the next one there, else the one before, else the empty line.
     const list = article?.closest('[data-postit-list]') ?? null;
     const all = list ? [...list.querySelectorAll<HTMLElement>('article.postit')] : [];
@@ -227,14 +244,9 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
           </select>
         </label>
       )}
-      {kind === 'plotline' && select('Plot line', item, setItem, choices.lines)}
-      {kind === 'cell' && (
-        <>
-          {select('Plot line', line, setLine, choices.lines)}
-          {select('Scene', item, setItem, choices.gridScenes)}
-        </>
-      )}
-      {onWords && !sameTarget(target(), note.target) && <p>The note will leave the words it is on.</p>}
+      {kind === 'plotline' && select('Storyline', item, setItem, choices.lines)}
+      {kind === 'happening' && select('Happening', item, setItem, choices.happenings)}
+      {onWords && !sameTarget(target(), note.target, book) && <p>The note will leave the words it is on.</p>}
       {failed && <p className="error">{NOTE_SAVE_FAILED}</p>}
       <div className="dialog-actions">
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void attach()}>

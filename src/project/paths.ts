@@ -22,6 +22,11 @@
 // placingIdOf, boardIdOf, isCardTextPath, isWorldRecordPath and inWorldFolder; parsePath,
 // splitBookPath, isNotePath, isPicturePath, isStatsPath and isSharePath say no to them, and nothing
 // else under world/ is the app's.
+// The storyline board (Plotris) is three kinds of record under plot/, each id 12 characters a-z or
+// 0-9: plot/<id>.column.json a column, plot/<id>.storyline.json a storyline and
+// plot/<id>.happening.json a happening (src/plot/records.ts). They are built and read only by
+// columnPath, storylinePath, happeningPath, plotRecordOf, isPlotRecordPath and inPlotFolder; every
+// other reader here says no to them, and nothing else under plot/ is the app's.
 import type { ProjectKind } from './types';
 import { STATS_PATH_RE } from '../goals/stats';
 
@@ -59,8 +64,11 @@ export const SHARE_FOLDER = 'shares';
 /** The folder of the world (Rule the World): cards' text, cards' placings and boards. */
 export const WORLD_FOLDER = 'world';
 
-/** The folders a storage provider lists and syncs: the book folders, notes, pictures, the word records, the share records and the world. */
-export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER, SHARE_FOLDER, WORLD_FOLDER];
+/** The folder of the storyline board (Plotris): its columns, storylines and happenings. */
+export const PLOT_FOLDER = 'plot';
+
+/** The folders a storage provider lists and syncs: the book folders, notes, pictures, the word records, the share records, the world and the storyline board. */
+export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER, SHARE_FOLDER, WORLD_FOLDER, PLOT_FOLDER];
 
 const PATH_RE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
 const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
@@ -71,6 +79,8 @@ const SHARE_RE = /^shares\/([a-z0-9]{12})\.md$/;
 const CARD_TEXT_RE = /^world\/([a-z0-9]{12})\.md$/;
 const CARD_PLACING_RE = /^world\/([a-z0-9]{12})\.place\.json$/;
 const BOARD_FILE_RE = /^world\/([a-z0-9]{12})\.board\.json$/;
+/** The one grammar of the storyline board's records; the groups are the id and the kind. */
+const PLOT_RECORD_RE = /^plot\/([a-z0-9]{12})\.(column|storyline|happening)\.json$/;
 /** The binding grammar (constraints.md, F7): `<id>` is exactly 12 characters a-z or 0-9; `<ext>` is jpg or png. */
 const PICTURE_RE = /^(images|trash)\/[a-z0-9]{12}\.(jpg|png)$/;
 /** A picture's path in images/ as a regular expression source, capturing its id and extension (for the picture line, src/project/pictures.ts). */
@@ -257,6 +267,40 @@ export function inWorldFolder(path: string): boolean {
   return path.startsWith(`${WORLD_FOLDER}/`);
 }
 
+/** The three kinds of record of the storyline board. */
+export type PlotRecordKind = 'column' | 'storyline' | 'happening';
+
+/** Where a column of the storyline board lives. */
+export function columnPath(id: string): string {
+  return `${PLOT_FOLDER}/${id}.column.json`;
+}
+
+/** Where a storyline (a row of the board) lives. */
+export function storylinePath(id: string): string {
+  return `${PLOT_FOLDER}/${id}.storyline.json`;
+}
+
+/** Where a happening (a card of the board) lives. */
+export function happeningPath(id: string): string {
+  return `${PLOT_FOLDER}/${id}.happening.json`;
+}
+
+/** The kind and id of a record of the storyline board (a 12-character a-z0-9 id, not in a sub-folder), or null for any other path. */
+export function plotRecordOf(path: string): { kind: PlotRecordKind; id: string } | null {
+  const m = PLOT_RECORD_RE.exec(path);
+  return m ? { kind: m[2] as PlotRecordKind, id: m[1]! } : null;
+}
+
+/** Whether the path is a record of the storyline board. Nothing else under plot/ is the app's. */
+export function isPlotRecordPath(path: string): boolean {
+  return plotRecordOf(path) !== null;
+}
+
+/** Whether the path is in the plot folder, a record or not: nothing there is ever a scene, an entry, a note or a trash file. */
+export function inPlotFolder(path: string): boolean {
+  return path.startsWith(`${PLOT_FOLDER}/`);
+}
+
 /**
  * What a storage provider takes a path for, given the folders it lists: `project.json` or a book
  * file name in one of `folders` (but never in images/ or stats/) is text; a picture path is a
@@ -265,8 +309,9 @@ export function inWorldFolder(path: string): boolean {
  * step 10 sees none); a share record is text only when `folders` holds shares/ (a build before
  * step 11 sees none), and nothing else under shares/ is anything; a world file (a card's text,
  * a placing or a board) is text only when `folders` holds world/ (a build before Rule the World
- * sees none), and nothing else under world/ is anything; anything else is null, and the provider
- * neither lists nor touches it.
+ * sees none), and nothing else under world/ is anything; a record of the storyline board is text
+ * only when `folders` holds plot/ (a build before the storyline board sees none), and nothing else
+ * under plot/ is anything; anything else is null, and the provider neither lists nor touches it.
  */
 export function syncedFileKind(path: string, folders: readonly string[] = SYNCED_FOLDERS): 'text' | 'picture' | null {
   if (path === 'project.json') return 'text';
@@ -275,6 +320,7 @@ export function syncedFileKind(path: string, folders: readonly string[] = SYNCED
   if (segments[0] === STATS_FOLDER) return isStatsPath(path) && folders.includes(STATS_FOLDER) ? 'text' : null;
   if (segments[0] === SHARE_FOLDER) return isSharePath(path) && folders.includes(SHARE_FOLDER) ? 'text' : null;
   if (segments[0] === WORLD_FOLDER) return (isCardTextPath(path) || isWorldRecordPath(path)) && folders.includes(WORLD_FOLDER) ? 'text' : null;
+  if (segments[0] === PLOT_FOLDER) return isPlotRecordPath(path) && folders.includes(PLOT_FOLDER) ? 'text' : null;
   if (segments.length !== 2 || segments[0] === PICTURE_FOLDER || !folders.includes(segments[0]!)) return null;
   return isBookFileName(segments[1]!) ? 'text' : null;
 }

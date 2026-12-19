@@ -436,20 +436,26 @@ export async function seed(): Promise<Demo> {
     entries[e.title] = meta.id;
   }
 
-  // The plot grid.
-  await store.setBeatTemplate(novel, 'three-acts');
-  await store.setBeat(novel, scenes['The Lamp Room']!, 'setup');
-  await store.setBeat(novel, scenes['A Light Gone Dark']!, 'inciting-incident');
-  await store.setBeat(novel, scenes['The Stranger']!, 'threshold');
-  const lamp = await store.addPlotLine(novel, 'The lamp');
-  const letter = await store.addPlotLine(novel, 'The letter');
-  const stranger = await store.addPlotLine(novel, 'The stranger');
-  await store.setCell(novel, scenes['The Lamp Room']!, lamp.id, 'Kept lit by hand.');
-  await store.setCell(novel, scenes['A Light Gone Dark']!, lamp.id, 'Fails at four.');
-  await store.setCell(novel, scenes['Supplies by Boat']!, letter.id, 'Arrives unopened.');
-  await store.setCell(novel, scenes['Forty Years']!, letter.id, 'Opened at last.');
-  await store.setCell(novel, scenes['Wreckage']!, stranger.id, 'Planks with his ship’s name.');
-  await store.setCell(novel, scenes['The Stranger']!, stranger.id, 'Asks the year.');
+  // Plotris · storylines: four columns, Marit and the stranger meeting at the wreck and parting
+  // again, and the letter on a storyline of its own.
+  const col: Record<string, string> = {};
+  for (const name of ['The storm', 'The wreck', 'Forty years on', 'Morning']) col[name] = await store.addPlotColumn(novel, { name });
+  const marit = await store.addStoryline(novel, { name: 'Marit', colour: 'teal' });
+  const stranger = await store.addStoryline(novel, { name: 'The stranger', colour: 'amber' });
+  const letter = await store.addStoryline(novel, { name: 'The letter', colour: 'violet' });
+  const happen = (column: string, storylineId: string, title: string, text: string, scene?: string) =>
+    store.addHappening(novel, { columnId: col[column]!, storylineId, title, text, ...(scene ? { sceneId: scenes[scene]! } : {}) });
+  await happen('The storm', marit, 'Keeps the lamp lit by hand', 'The clockwork freezes; she winds it every hour.', 'The Lamp Room');
+  await happen('The storm', marit, 'The light fails at four', 'Dark for eleven minutes.', 'A Light Gone Dark');
+  await happen('The storm', stranger, 'A ship off the point', 'No lights, no flag.');
+  const met = await happen('The wreck', marit, 'Pulls him from the water', 'He will not say his name.', 'Wreckage');
+  await store.setHappeningStorylines(novel, met, [marit, stranger]);
+  await happen('Forty years on', marit, 'Reads the ledger', 'One page is torn out.', 'Forty Years');
+  await happen('Forty years on', stranger, 'Asks the year', 'And does not believe her.', 'The Stranger');
+  await happen('Morning', marit, 'Rows to Harrowby', 'Alone, for the first time.');
+  await happen('Morning', stranger, 'Gone from the rock', 'Only wet footprints on the stairs.');
+  await happen('The wreck', letter, 'Arrives unopened', 'Her father’s name, in a hand she does not know.', 'Supplies by Boat');
+  await happen('Forty years on', letter, 'Opened at last', 'Signed by Anders.');
 
   // Rule the World.
   const { boards, cards } = await seedWorld(store, novel);

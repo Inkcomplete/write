@@ -31,7 +31,7 @@ test('the header: five tools, then the save status and Settings; one row on a de
   await newBook(page, 'The Salt Road');
   const header = page.getByRole('banner');
   const views = header.getByRole('navigation', { name: 'Views' });
-  await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Rule the World · world building', 'Procrastinote · notes']);
+  await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · storylines', 'Rule the World · world building', 'Procrastinote · notes']);
   await expect(views.getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
   await expect(header.getByRole('button', { name: 'Export (save a copy)' })).toHaveCount(0);
   await expect(header.getByLabel('Import a manuscript')).toHaveCount(0);

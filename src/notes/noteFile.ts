@@ -47,8 +47,11 @@ function readTarget(v: unknown): NoteTarget | null | undefined {
       return anchor ? { kind: v.kind, id: v.id, anchor } : undefined;
     }
     case 'folder':
-    case 'plotline':
       return nonEmpty(v.id) ? { kind: v.kind, id: v.id } : undefined;
+    case 'plotline':
+      // A happening's note (the storyline board) names it; one that is not text is read as none.
+      if (!nonEmpty(v.id)) return undefined;
+      return nonEmpty(v.happening) ? { kind: 'plotline', id: v.id, happening: v.happening } : { kind: 'plotline', id: v.id };
     case 'cell':
       return nonEmpty(v.scene) && nonEmpty(v.line) ? { kind: 'cell', scene: v.scene, line: v.line } : undefined;
     default:

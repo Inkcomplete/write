@@ -1,15 +1,17 @@
-// Notes on the plot grid and corkboard cards (Task 9): the number of open notes on a plot cell and a
-// plot line, `Add a note on this cell` and `See its notes (<n>)` in the open cell, the plot line
-// menu's `Add a note…` and `See its notes`, `?cell=` and `?line=`, and a corkboard card's newest
-// notes and `Add a note…`. A cell's own text stays in project.json, untouched by its notes.
+// Notes on the storyline board and corkboard cards (Task 9; Plotris storylines): the number of open
+// notes on a storyline and on a happening, their menus' `Add a note…` and `See its notes`, a
+// happening's notes kept apart from its storyline's, `?happening=`, `?line=` and an old `?cell=`,
+// and a corkboard card's newest notes and `Add a note…`. A happening's own text is untouched by its notes.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { bookHref, notesHref, noteTargetHref } from './router';
+import { usePlot } from './usePlot';
 import { useNotes } from '../notes/useNotes';
 import { parseNoteFile } from '../notes/noteFile';
+import { carriedHappeningId } from '../plot/carryOver';
 import type { ProjectStore } from '../store/projectStore';
 import type { NoteEvent, NoteTarget, PostitColour } from '../notes/types';
 
@@ -17,8 +19,9 @@ let store: ProjectStore;
 let pid: string;
 let low: string;
 let mud: string;
-let debt: string;
-let romance: string;
+let mira: string;
+let tov: string;
+let leaves: string;
 
 beforeEach(async () => {
   store = await freshStore();
@@ -26,9 +29,10 @@ beforeEach(async () => {
   const one = await store.createFolder(pid, null, 'The river', 'chapter');
   low = await addScene(store, pid, one, 'Low water', 'The river dropped.', { synopsis: 'Mara walks the dry bank.' });
   mud = await addScene(store, pid, one, 'Mud');
-  debt = (await store.addPlotLine(pid, 'Debt')).id;
-  romance = (await store.addPlotLine(pid, 'Romance')).id;
-  await store.setCell(pid, low, debt, 'Owes Kell.');
+  const opening = await store.addPlotColumn(pid, { name: 'Opening' });
+  mira = await store.addStoryline(pid, { name: 'Mira' });
+  tov = await store.addStoryline(pid, { name: 'Tov' });
+  leaves = await store.addHappening(pid, { columnId: opening, storylineId: mira, title: 'Leaves home', text: 'At dawn.' });
 });
 
 afterEach(async () => {
@@ -53,7 +57,6 @@ const others = async () => ({
   index: await store.db.sceneIndex.where('projectId').equals(pid).toArray(),
   project: await store.db.projects.get(pid),
 });
-const projectJson = async () => (await store.db.files.where('projectId').equals(pid).toArray()).find((r) => r.path === 'project.json')?.text;
 
 const openPlot = async (hash = `#/p/${pid}/plot`) => {
   openApp(hash);
@@ -64,214 +67,131 @@ const openCork = async (hash = `#/p/${pid}/corkboard`) => {
   await screen.findByRole('heading', { name: 'Make a Scene corkboard' });
 };
 const card = (title: string) => screen.getByRole('button', { name: title }).closest('li') as HTMLElement;
+const happeningMenu = (title: string) => screen.getByRole('button', { name: `Options for the happening “${title}”` });
+const storylineMenu = (name: string) => screen.getByRole('button', { name: `Options for the storyline “${name}”` });
 
-describe('Plotris: notes on a cell', () => {
-  it('a grid without notes is as before: no number, names unchanged', async () => {
+describe('Plotris: notes on a happening', () => {
+  it('a card without notes shows no number', async () => {
     await openPlot();
-    expect(document.querySelector('.plot-table .postit-count')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Debt, Low water: Owes Kell.' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Romance, Low water: empty' })).toBeVisible();
-    expect(screen.getByRole('columnheader', { name: /^Debt/ }).textContent?.replace('⋯', '').trim()).toBe('Debt');
+    expect(within(screen.getByRole('article', { name: 'Leaves home' })).queryByText(/note/)).toBeNull();
   });
 
-  it('shows the number in the cell and in its name, before a quiet stretch; live as notes change', async () => {
-    await noteOn('n1', { kind: 'cell', scene: low, line: debt });
-    await openPlot();
-    const owes = await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' });
-    expect(owes.querySelector('.postit-count')).toHaveTextContent('1');
-    expect(await screen.findByRole('button', { name: 'Romance, Low water: empty' })).toBeVisible();
-    await noteOn('n3', { kind: 'cell', scene: low, line: debt });
-    expect(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 2 notes' })).toBeVisible();
-    await put({ id: 'r1', kind: 'resolve', note: 'n1' });
-    await put({ id: 't1', kind: 'trash', note: 'n3' });
-    expect(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell.' })).toBeVisible();
-  });
-
-  it('says a quiet stretch after the number of notes', async () => {
-    const one = (await store.loadManifest(pid)).binder[0]!.id;
-    await addScene(store, pid, one, 'Fog');
-    await addScene(store, pid, one, 'Ice');
-    await noteOn('n1', { kind: 'cell', scene: mud, line: debt });
-    await openPlot();
-    expect(await screen.findByRole('button', { name: 'Debt, Mud: empty. 1 note. Quiet stretch, 3 scenes' })).toBeVisible();
-  });
-
-  it('the open cell has Add a note on this cell: it saves the cell as Enter does, writes one cell note, and leaves the cell text alone', async () => {
-    await openPlot();
+  it('Add a note… writes one note on the happening, apart from its storyline; the count shows on the card only', async () => {
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Romance, Mud: empty' }));
-    const box = screen.getByRole('textbox', { name: 'Romance, Mud' });
-    await user.type(box, 'A look.');
-    expect(screen.queryByRole('button', { name: /^See its notes/ })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Add a note on this cell' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Add a note' });
-    expect(dialog).toHaveTextContent('On the plot grid: Romance, scene 1.2 Mud');
-    await waitFor(async () => expect((await store.loadManifest(pid)).cells[`${mud}:${romance}`]).toBe('A look.'));
+    await openPlot();
     const before = await others();
-    const json = await projectJson();
-    await user.type(within(dialog).getByLabelText('Note'), 'Too soon?');
+    await user.click(happeningMenu('Leaves home'));
+    await user.click(screen.getByRole('button', { name: 'Add a note…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a note' });
+    expect(dialog).toHaveTextContent('On the happening “Leaves home”');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Note' }), 'Too early?');
     await user.click(within(dialog).getByRole('button', { name: 'Add note' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(happeningMenu('Leaves home')).toHaveFocus());
     const [e] = await events();
-    expect(e).toMatchObject({ kind: 'note', target: { kind: 'cell', scene: mud, line: romance }, on: 'Romance, 1.2 Mud', text: 'Too soon?' });
+    expect(e).toMatchObject({ kind: 'note', target: { kind: 'plotline', id: mira, happening: leaves }, on: 'Leaves home', text: 'Too early?' });
     expect(await others()).toEqual(before);
-    expect(await projectJson()).toBe(json);
-    const cellBtn = await screen.findByRole('button', { name: 'Romance, Mud: A look. 1 note' });
-    await waitFor(() => expect(cellBtn).toHaveFocus());
+    await waitFor(() => expect(within(screen.getByRole('article', { name: 'Leaves home' })).getByText('1 note', { exact: false })).toBeInTheDocument());
+    // The storyline's own count is not the happening's.
+    expect(within(screen.getByRole('rowheader', { name: /Mira/ })).queryByText(/note/)).toBeNull();
+    await user.click(happeningMenu('Leaves home'));
+    await user.click(screen.getByRole('button', { name: 'See its notes' }));
+    await waitFor(() => expect(location.hash).toBe(notesHref(pid, { target: `happening:${leaves}` })));
   });
 
-  it('Tab from the field to the note buttons keeps the cell open; leaving them saves it', async () => {
-    await noteOn('n1', { kind: 'cell', scene: low, line: debt });
-    await openPlot();
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' }));
-    const box = screen.getByRole('textbox', { name: 'Debt, Low water' });
-    await user.type(box, ' Pays.');
-    await user.tab();
-    expect(screen.getByRole('button', { name: 'Add a note on this cell' })).toHaveFocus();
-    await user.tab();
-    expect(screen.getByRole('button', { name: 'See its notes (1)' })).toHaveFocus();
-    expect(screen.getByRole('textbox', { name: 'Debt, Low water' })).toBeVisible();
-    await user.click(screen.getByRole('heading', { name: 'Plotris plot grid' }));
-    await waitFor(async () => expect((await store.loadManifest(pid)).cells[`${low}:${debt}`]).toBe('Owes Kell. Pays.'));
-    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Debt, Low water' })).toBeNull());
+  it('a note on an old plot grid cell shows on the happening carried over from it', async () => {
+    const old = (await store.createProject('The Grid', 'novel')).id;
+    const ch = await store.createFolder(old, null, 'The river', 'chapter');
+    const scene = await addScene(store, old, ch, 'Low water');
+    const debt = (await store.addPlotLine(old, 'Debt')).id;
+    await store.setCell(old, scene, debt, 'Owes Kell.');
+    await store.addNoteEvent(old, { id: 'n1', kind: 'note', note: 'n1', target: { kind: 'cell', scene, line: debt }, on: '', text: 'Pay it back?', source: 'writer', at: '2026-12-06T11:00:00Z' });
+    openApp(`#/p/${old}/plot`);
+    const happening = await screen.findByRole('article', { name: 'Owes Kell.' });
+    await waitFor(() => expect(within(happening).getByText(', 1 note')).toBeInTheDocument());
+    expect(usePlot.getState().plot.happenings.has(carriedHappeningId(scene, debt))).toBe(true);
   });
+});
 
-  it('Escape on the note buttons closes the cell as it does in the field (ruling 9)', async () => {
-    await noteOn('n1', { kind: 'cell', scene: low, line: debt });
-    await openPlot();
+describe('Plotris: Ctrl+Alt+M', () => {
+  it('on a card opens the dialog for its happening; closing it puts focus back where it was', async () => {
     const user = userEvent.setup();
-    for (const tabs of [1, 2]) {
-      await user.click(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' }));
-      for (let i = 0; i < tabs; i++) await user.tab();
-      expect(document.activeElement?.closest('.plot-editor-notes')).not.toBeNull();
-      await user.keyboard('{Escape}');
-      expect(screen.queryByRole('textbox', { name: 'Debt, Low water' })).toBeNull();
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' })).toHaveFocus());
-    }
-    expect((await store.loadManifest(pid)).cells[`${low}:${debt}`]).toBe('Owes Kell.');
-  });
-
-  it('See its notes (<n>) opens Procrastinote with that cell’s notes only', async () => {
-    await noteOn('n1', { kind: 'cell', scene: low, line: debt }, 'On the cell');
-    await noteOn('n2', { kind: 'plotline', id: debt }, 'On the line');
     await openPlot();
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /^Debt, Low water: Owes Kell\. 1 note/ }));
-    await user.click(screen.getByRole('button', { name: 'See its notes (1)' }));
-    expect(location.hash).toBe(notesHref(pid, { target: `cell:${low}:${debt}` }));
-    expect(await screen.findByText('On the cell')).toBeVisible();
-    expect(screen.queryByText('On the line')).toBeNull();
-    expect((await store.loadManifest(pid)).cells[`${low}:${debt}`]).toBe('Owes Kell.');
-  });
-
-  it('Ctrl+Alt+M on a cell opens the dialog; closing it puts focus back on the cell', async () => {
-    await openPlot();
-    const user = userEvent.setup();
-    const btn = screen.getByRole('button', { name: 'Debt, Mud: empty' });
-    btn.focus();
-    fireEvent.keyDown(btn, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+    screen.getByRole('button', { name: 'Leaves home' }).focus();
+    await user.keyboard('{Control>}{Alt>}m{/Alt}{/Control}');
     const dialog = await screen.findByRole('dialog', { name: 'Add a note' });
-    expect(dialog).toHaveTextContent('On the plot grid: Debt, scene 1.2 Mud');
+    expect(dialog).toHaveTextContent('On the happening “Leaves home”');
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Debt, Mud: empty' })).toHaveFocus());
-    expect(await events()).toEqual([]);
-  });
-
-  it('AltGr+M (a German layout’s µ) on a cell opens nothing, as in the editor (final review M5)', async () => {
-    await openPlot();
-    const btn = screen.getByRole('button', { name: 'Debt, Mud: empty' });
-    btn.focus();
-    const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'KeyM', key: 'µ', ctrlKey: true, altKey: true, modifierAltGraph: true } as KeyboardEventInit);
-    btn.dispatchEvent(ev);
-    expect(ev.defaultPrevented).toBe(false);
-    expect(screen.queryByRole('dialog', { name: 'Add a note' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Leaves home' })).toHaveFocus());
   });
 });
 
-describe('Plotris: notes on a plot line', () => {
-  it('the header shows the number; the menu has Add a note… and See its notes, before Delete plot line', async () => {
-    await noteOn('n1', { kind: 'plotline', id: debt });
-    await openPlot();
-    const head = await screen.findByRole('columnheader', { name: /^Debt/ });
-    await waitFor(() => expect(head.querySelector('.postit-count')).toHaveTextContent('1'));
-    expect(head).toHaveAccessibleName(expect.stringContaining('Debt, 1 note'));
+describe('Plotris: notes on a storyline', () => {
+  it('the row header shows the number; the menu has Add a note… and See its notes, before Remove storyline', async () => {
+    await noteOn('n1', { kind: 'plotline', id: tov });
+    await noteOn('n2', { kind: 'plotline', id: tov, happening: leaves });
     const user = userEvent.setup();
-    await user.click(within(head).getByRole('button', { name: 'Options for plot line “Debt”' }));
-    const menu = within(head).getByRole('group', { name: 'Plot line “Debt”' });
-    expect(within(menu).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Rename',
-      'Move left',
-      'Move right',
-      'Add a note…',
-      'See its notes',
-      'Delete plot line',
-    ]);
+    await openPlot();
+    const header = screen.getByRole('rowheader', { name: /Tov/ });
+    await waitFor(() => expect(header).toHaveTextContent(/1/));
+    expect(within(header).getByText(', 1 note')).toBeInTheDocument();
+    await user.click(storylineMenu('Tov'));
+    const menu = screen.getByRole('group', { name: 'Storyline “Tov”' });
+    const names = within(menu).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    expect(names.slice(-3)).toEqual(['Add a note…', 'See its notes', 'Remove storyline']);
     await user.click(within(menu).getByRole('button', { name: 'See its notes' }));
-    expect(location.hash).toBe(notesHref(pid, { target: `plotline:${debt}` }));
+    await waitFor(() => expect(location.hash).toBe(notesHref(pid, { target: `plotline:${tov}` })));
   });
 
-  it('Add a note… writes one note on the line; focus goes back to its menu button', async () => {
-    await openPlot();
+  it('Add a note… writes one note on the storyline; focus goes back to its menu button', async () => {
     const user = userEvent.setup();
-    const head = screen.getByRole('columnheader', { name: /^Romance/ });
-    expect(head.querySelector('.postit-count')).toBeNull();
-    await user.click(within(head).getByRole('button', { name: 'Options for plot line “Romance”' }));
-    expect(within(head).queryByRole('button', { name: 'See its notes' })).toBeNull();
-    const before = await others();
-    await user.click(within(head).getByRole('button', { name: 'Add a note…' }));
+    await openPlot();
+    await user.click(storylineMenu('Mira'));
+    await user.click(screen.getByRole('button', { name: 'Add a note…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a note' });
-    expect(dialog).toHaveTextContent('On the plot line “Romance”');
-    await user.type(within(dialog).getByLabelText('Note'), 'Where does it go?');
+    expect(dialog).toHaveTextContent('On the storyline “Mira”');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Note' }), 'Where does she end?');
     await user.click(within(dialog).getByRole('button', { name: 'Add note' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(await events()).toEqual([expect.objectContaining({ target: { kind: 'plotline', id: romance }, on: 'Romance', text: 'Where does it go?' })]);
-    expect(await others()).toEqual(before);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Options for plot line “Romance”' })).toHaveFocus());
+    await waitFor(() => expect(storylineMenu('Mira')).toHaveFocus());
+    const [e] = await events();
+    expect(e).toMatchObject({ kind: 'note', target: { kind: 'plotline', id: mira }, on: 'Mira' });
+    expect(e!.target).not.toHaveProperty('happening');
   });
 
-  it('deleting a plot line keeps its notes and those of its cells: they are listed as No longer in the book', async () => {
-    await noteOn('n1', { kind: 'plotline', id: debt }, 'Line thought');
-    await noteOn('n2', { kind: 'cell', scene: low, line: debt }, 'Cell thought');
-    await openPlot();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Options for plot line “Debt”' }));
-    await user.click(screen.getByRole('button', { name: 'Delete plot line' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete plot line' }));
-    await waitFor(async () => expect((await store.loadManifest(pid)).plotLines.map((l) => l.id)).toEqual([romance]));
-    expect((await events()).map((e) => e.id).sort()).toEqual(['n1', 'n2']);
-    cleanup();
+  it('removing a storyline keeps its notes and those of its happenings: they are listed as No longer in the book', async () => {
+    await noteOn('n1', { kind: 'plotline', id: mira }, 'On the line');
+    await noteOn('n2', { kind: 'plotline', id: mira, happening: leaves }, 'On the happening');
+    await store.removeStoryline(pid, mira);
     openApp(notesHref(pid));
-    await waitFor(() => {
-      const gone = screen.getByRole('region', { name: /No longer in the book/ });
-      expect(within(gone).getByText('Line thought')).toBeVisible();
-      expect(within(gone).getByText('Cell thought')).toBeVisible();
-    });
+    const gone = await screen.findByRole('region', { name: 'No longer in the book' });
+    expect(within(gone).getAllByRole('article')).toHaveLength(2);
+    expect(gone).toHaveTextContent('The storyline this note was on is not on the storyline board.');
+    expect(gone).toHaveTextContent('The happening this note was on is not on the storyline board.');
   });
 });
 
-describe('Plotris: ?cell= and ?line=', () => {
-  it('noteTargetHref goes to the cell and to the plot line', () => {
-    expect(noteTargetHref('x', { id: 'n', target: { kind: 'cell', scene: 's1', line: 'p1' } } as never)).toBe('#/p/x/plot?cell=s1%3Ap1');
+describe('Plotris: ?happening=, ?line= and an old ?cell=', () => {
+  it('noteTargetHref goes to the happening and to the storyline', () => {
+    expect(noteTargetHref('x', { id: 'n', target: { kind: 'plotline', id: 'p1', happening: 'h1' } } as never)).toBe('#/p/x/plot?happening=h1');
     expect(noteTargetHref('x', { id: 'n', target: { kind: 'plotline', id: 'p1' } } as never)).toBe('#/p/x/plot?line=p1');
   });
 
-  it('?cell= focuses the cell, ?line= the plot line’s menu button', async () => {
-    await openPlot(`#/p/${pid}/plot?cell=${encodeURIComponent(`${mud}:${romance}`)}`);
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Romance, Mud: empty/ })).toHaveFocus());
+  it('?happening= focuses the card, ?line= the storyline’s menu button', async () => {
+    await openPlot(`#/p/${pid}/plot?happening=${leaves}`);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Leaves home' })).toHaveFocus());
     cleanup();
-    await openPlot(`#/p/${pid}/plot?line=${romance}`);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Options for plot line “Romance”' })).toHaveFocus());
+    await openPlot(`#/p/${pid}/plot?line=${tov}`);
+    await waitFor(() => expect(storylineMenu('Tov')).toHaveFocus());
   });
 
-  it('Go to on a cell note in Procrastinote lands on the cell', async () => {
-    await noteOn('n1', { kind: 'cell', scene: mud, line: debt }, 'Go here');
+  it('Go to on a happening note in Procrastinote lands on the card', async () => {
+    await noteOn('n1', { kind: 'plotline', id: mira, happening: leaves }, 'Go here');
     openApp(notesHref(pid));
     const user = userEvent.setup();
     const postIt = await screen.findByRole('article', { name: /Note on/ });
     await user.click(postIt);
     await user.click(within(postIt).getByRole('button', { name: /^Go to: / }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Debt, Mud: empty\. 1 note/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Leaves home' })).toHaveFocus());
+    expect(usePlot.getState().plot.happenings.get(leaves)!.text).toBe('At dawn.');
   });
 });
 
@@ -294,7 +214,7 @@ describe('Make a Scene: notes on a card', () => {
     await noteOn('n3', { kind: 'scene', id: low }, 'Newest: '.padEnd(80, 'x'), 'pink');
     await noteOn('n4', { kind: 'scene', id: low }, 'Resolved one');
     await put({ id: 'r4', kind: 'resolve', note: 'n4' });
-    await noteOn('n5', { kind: 'cell', scene: low, line: debt }, 'Not the card’s');
+    await noteOn('n5', { kind: 'plotline', id: mira, happening: leaves }, 'Not the card’s');
     await openCork();
     const c = await waitFor(() => {
       const el = card('Low water');

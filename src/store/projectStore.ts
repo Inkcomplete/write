@@ -74,6 +74,8 @@ import {
   isCardTextPath,
   isWorldRecordPath,
   WORLD_FOLDER,
+  isPlotRecordPath,
+  PLOT_FOLDER,
   type PictureExt,
   type SceneExt,
 } from '../project/paths';
@@ -84,6 +86,13 @@ import { buildWorld, cardsOn, isLive, type World } from '../world/model';
 import { newBoardFile, newPlacing, parseWorldRecord, serializeWorldRecord } from '../world/records';
 import { EPOCH, setReg } from '../world/registers';
 import type { AreaRec, BoardFile, CardMeta, CardState, CardWidth, LineRec, Placing, Rect } from '../world/types';
+import { readPlotRecords, type PlotRecords } from '../plot/model';
+import * as plotOps from '../plot/ops';
+import { PlotError, type PlotChange } from '../plot/ops';
+import { carryOverFiles } from '../plot/carryOver';
+import { serializePlotRecord } from '../plot/records';
+import { pathOfPlotRecord } from '../plot/paths';
+import type { StorylineColour } from '../plot/types';
 import { wordsSum, filesOfNote, foldNotes, isForGood } from '../notes/fold';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
@@ -621,7 +630,12 @@ export class ProjectStore {
       return result;
     } catch (e) {
       const inner = (e as { inner?: unknown }).inner;
-      throw inner instanceof NotFoundError || inner instanceof NotInTrashError || inner instanceof CellTooLongError || inner instanceof NoteExistsError || inner instanceof BookPicturesFullError
+      throw inner instanceof NotFoundError ||
+        inner instanceof NotInTrashError ||
+        inner instanceof CellTooLongError ||
+        inner instanceof NoteExistsError ||
+        inner instanceof BookPicturesFullError ||
+        inner instanceof PlotError
         ? inner
         : e;
     }
@@ -2467,6 +2481,140 @@ export class ProjectStore {
     await this.forgetTrashed(projectId, trashPaths(itemId));
   }
 
+  // ---- Plotris storylines: the storyline board's columns, storylines and happenings under plot/. ----
+  // Each change reads the records again inside its transaction, runs one pure change of
+  // src/plot/ops.ts and writes only the records whose text changed (putFile: dirty, so the next
+  // sync sends them). A change that cannot be made throws PlotError (or NotFoundError for a book
+  // that is not here) and writes nothing. The caller asks for a sync (src/app/usePlot.ts).
+
+  /** Every file under plot/ of the book (a key range, no path literal). */
+  async plotFiles(projectId: string): Promise<{ path: string; text: string }[]> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${PLOT_FOLDER}/`], [projectId, `${PLOT_FOLDER}/\uffff`])
+      .toArray();
+    return rows.map(({ path, text }) => ({ path, text }));
+  }
+
+  /**
+   * Runs one change of src/plot/ops.ts over the book's board in one transaction and writes what it
+   * gives. Resolves the change's result. NotFoundError for a book that is not here; PlotError when
+   * the change cannot be made. A record this version cannot read is never written.
+   */
+  async changePlot<T>(projectId: string, change: (rec: PlotRecords, now: Date, makeId: () => string) => PlotChange<T>): Promise<T> {
+    return this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex, this.db.tombstones], async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const rec = readPlotRecords(await this.plotFiles(projectId));
+      const { writes, result } = change(rec, new Date(), newId);
+      let wrote = false;
+      for (const w of writes) {
+        const path = pathOfPlotRecord(w);
+        if (rec.blocked.has(path)) throw new PlotError('not-found');
+        const text = serializePlotRecord(w);
+        if ((await this.db.files.get([projectId, path]))?.text === text) continue;
+        await this.putFile(projectId, path, text);
+        wrote = true;
+      }
+      if (wrote) await this.db.projects.update(projectId, { updated: now() });
+      return result;
+    });
+  }
+
+  /**
+   * Carries the old plot grid over to the board (src/plot/carryOver.ts), once: only for a book with
+   * plot lines and no record under plot/ yet. project.json is not written. Resolves whether it wrote.
+   */
+  async carryOverPlotGrid(projectId: string): Promise<boolean> {
+    const index = await this.sceneIndex(projectId);
+    return this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex, this.db.tombstones], async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      if ((await this.plotFiles(projectId)).some((f) => isPlotRecordPath(f.path))) return false;
+      const files = carryOverFiles(await this.loadManifest(projectId), index);
+      for (const f of files) await this.putFile(projectId, f.path, f.text);
+      return files.length > 0;
+    });
+  }
+
+  addPlotColumn(projectId: string, input: { name: string; index?: number }): Promise<string> {
+    return this.changePlot(projectId, (r, t, id) => plotOps.addColumn(r, input, t, id));
+  }
+  renamePlotColumn(projectId: string, id: string, name: string): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.renameColumn(r, id, name, t));
+  }
+  movePlotColumn(projectId: string, id: string, index: number): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.moveColumn(r, id, index, t));
+  }
+  removePlotColumn(projectId: string, id: string): Promise<{ moved: number; to: string | null }> {
+    return this.changePlot(projectId, (r, t) => plotOps.removeColumn(r, id, t));
+  }
+  addStoryline(projectId: string, input: { name: string; colour?: StorylineColour; index?: number }): Promise<string> {
+    return this.changePlot(projectId, (r, t, id) => plotOps.addStoryline(r, input, t, id));
+  }
+  renameStoryline(projectId: string, id: string, name: string): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.renameStoryline(r, id, name, t));
+  }
+  recolourStoryline(projectId: string, id: string, colour: StorylineColour): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.recolourStoryline(r, id, colour, t));
+  }
+  moveStoryline(projectId: string, id: string, index: number): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.moveStoryline(r, id, index, t));
+  }
+  removeStoryline(projectId: string, id: string): Promise<{ removed: number; stayed: number }> {
+    return this.changePlot(projectId, (r, t) => plotOps.removeStoryline(r, id, t));
+  }
+  addHappening(projectId: string, input: { columnId: string; storylineId: string; title: string; text?: string; sceneId?: string | null; index?: number }): Promise<string> {
+    return this.changePlot(projectId, (r, t, id) => plotOps.addHappening(r, input, t, id));
+  }
+  editHappening(projectId: string, id: string, change: { title?: string; text?: string }): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.editHappening(r, id, change, t));
+  }
+  moveHappening(projectId: string, id: string, to: { columnId: string; storylineId: string; index?: number }): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.moveHappening(r, id, to, t));
+  }
+  removeHappening(projectId: string, id: string): Promise<true> {
+    return this.changePlot(projectId, (r, t) => plotOps.removeHappening(r, id, t));
+  }
+  /** Undo of removeHappening: false when it is not removed (any more) or not here. */
+  restoreHappening(projectId: string, id: string): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.restoreHappening(r, id, t));
+  }
+  setHappeningStorylines(projectId: string, id: string, storylineIds: readonly string[]): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.setStorylines(r, id, storylineIds, t));
+  }
+  mergeHappenings(projectId: string, id: string, otherId: string): Promise<true> {
+    return this.changePlot(projectId, (r, t) => plotOps.mergeHappenings(r, id, otherId, t));
+  }
+  splitHappening(projectId: string, id: string): Promise<string[]> {
+    return this.changePlot(projectId, (r, t, makeId) => plotOps.splitHappening(r, id, t, makeId));
+  }
+  startStorylineHere(projectId: string, happeningId: string, name: string): Promise<string> {
+    return this.changePlot(projectId, (r, t, makeId) => plotOps.startStorylineHere(r, happeningId, name, t, makeId));
+  }
+  linkHappeningScene(projectId: string, id: string, sceneId: string | null): Promise<boolean> {
+    return this.changePlot(projectId, (r, t) => plotOps.linkScene(r, id, sceneId, t));
+  }
+
+  /** The sync snapshot of the files under plot/ alone, by key range (the record phase of a pass). */
+  async plotSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, PLOT_FOLDER);
+  }
+
+  /**
+   * Saves a record of the board merged from this device's copy and the storage's at
+   * `remote.remoteRev`, as saveMergedWorld does. Refuses (false) if the row changed since
+   * `expectedLocalRev` or is gone. No version is kept. Throws for any other path.
+   */
+  async saveMergedPlot(projectId: string, path: string, text: string, expectedLocalRev: number, remote: { text: string; remoteRev: string }): Promise<boolean> {
+    if (!isPlotRecordPath(path)) throw new Error(`Not a record of the storyline board: ${JSON.stringify(path)}`);
+    const { db } = this;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await db.files.put({ ...row, text, localRev: row.localRev + 1, remoteRev: remote.remoteRev, dirty: text !== remote.text, pushing: null, at: this.stamp() });
+      return true;
+    });
+  }
+
   // ---- Rule the World (Task 3): boards, cards, lines, areas, the trash, merging and moving. ----
 
   /** Every file under world/ of the book: cards' text, placings and boards (a key range, no path literal). */
@@ -4159,7 +4307,8 @@ export class ProjectStore {
     // A word record is counts, not text (step 10, F11): nothing of it is kept. Nor of a share
     // record (step 11, F4): a kept version would hold a working link outside the list. Nor of a
     // world record (Rule the World): a placing or a board is merged by rule, not the writer's text.
-    const seen = expectedLocalRev === null || isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path) ? undefined : await db.files.get([projectId, path]);
+    const seen =
+      expectedLocalRev === null || isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path) || isPlotRecordPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) {
       if (path === MANIFEST_PATH) {
         if (seen.text !== text) await this.keepManifest(projectId, 'pull');
@@ -4180,7 +4329,7 @@ export class ProjectStore {
    */
   async applyRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const { db } = this;
-    if (isSharePath(path) || isWorldRecordPath(path)) return false;
+    if (isSharePath(path) || isWorldRecordPath(path) || isPlotRecordPath(path)) return false;
     // Kept first; the delete below goes ahead only for the row that was kept (`expectedLocalRev`).
     const seen = isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) await this.keepText(projectId, seen, 'remote-delete');
@@ -4205,7 +4354,7 @@ export class ProjectStore {
    * is recorded. A card's text is the writer's: its conflict is recorded as an entry's is.
    */
   async recordConflict(projectId: string, path: string, remoteText: string, remoteRev: string): Promise<void> {
-    if (isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path)) return;
+    if (isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path) || isPlotRecordPath(path)) return;
     await this.db.conflicts.put({ projectId, path, remoteText, remoteRev, detectedAt: now() });
   }
 
@@ -4213,7 +4362,9 @@ export class ProjectStore {
   async listConflicts(projectId: string): Promise<Conflict[]> {
     const { db } = this;
     return this.tx('r', [db.files, db.conflicts], async () => {
-      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path) && !isSharePath(c.path) && !isWorldRecordPath(c.path));
+      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter(
+        (c) => !isStatsPath(c.path) && !isSharePath(c.path) && !isWorldRecordPath(c.path) && !isPlotRecordPath(c.path),
+      );
       return Promise.all(
         rows.map(async ({ path, remoteText, remoteRev, detectedAt }) => ({
           path,

@@ -20,6 +20,8 @@ import {
   inWorldFolder,
   isCardTextPath,
   isWorldRecordPath,
+  inPlotFolder,
+  isPlotRecordPath,
   inShareFolder,
   isManuscriptPath,
   isPicturePath,
@@ -47,6 +49,8 @@ import { parseNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
 import { mergeWorldRecord } from './mergeWorld';
 import { parseWorldRecord, serializeWorldRecord } from '../world/records';
+import { mergePlotRecord } from './mergePlot';
+import { MAX_PLOT_RECORD_CHARS, parsePlotRecord, serializePlotRecord } from '../plot/records';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -377,8 +381,9 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
         if (e instanceof FileMissingError) continue; // left to the first pass
         // A word record is not the book (step 10), nor is a share record (step 11): one that
         // cannot be read or stored never stops the book from opening. It is left to the first pass too.
-        // Nor is a world record (Rule the World): the book opens, and the first pass fetches it.
-        if (!isStatsPath(path) && !isSharePath(path) && !isWorldRecordPath(path)) throw e;
+        // Nor is a world record (Rule the World), nor a record of the storyline board: the book
+        // opens, and the first pass fetches it.
+        if (!isStatsPath(path) && !isSharePath(path) && !isWorldRecordPath(path) && !isPlotRecordPath(path)) throw e;
         console.error(e);
       }
     }
@@ -535,11 +540,15 @@ class Pass {
     // must hold a card's `bin: gone` before the text pass meets the card's missing text file, or it
     // would push the text back. A card's text is text. Nothing else under world/ is touched.
     const world = every.filter(isWorldRecordPath);
-    const paths = every.filter((p) => !inStatsFolder(p) && !inShareFolder(p) && (!inWorldFolder(p) || isCardTextPath(p)));
+    // The storyline board's records (Plotris storylines) come with the world's, for the same reason
+    // of order: before the text. Nothing else under plot/ is touched.
+    const plot = every.filter(isPlotRecordPath);
+    const paths = every.filter((p) => !inStatsFolder(p) && !inShareFolder(p) && (!inWorldFolder(p) || isCardTextPath(p)) && !inPlotFolder(p));
     // The notes come after the rest of the text, as their folder's name always put them: they have rules of their own (syncNotes).
     const text = paths.filter((p) => !inNoteFolder(p));
     const ordered = [...text.filter((p) => isTextTrash(p)), ...text.filter((p) => !isTextTrash(p))];
     await this.syncWorldRecords(world);
+    await this.syncPlotRecords(plot);
     for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
     await this.syncNotes(paths.filter(inNoteFolder), files, tombstones);
     for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
@@ -980,6 +989,96 @@ class Pass {
     const text = same ? got.text : merged;
     if (!(await this.store.saveMergedWorld(this.projectId, path, text, local.localRev, remoteCopy))) return; // changed meanwhile: the next pass looks again
     if (merged !== serializeWorldRecord(mine)) this.result.pulled++;
+    if (same) return this.settled(path, got.revision);
+    const saved = await this.store.syncFile(this.projectId, path);
+    if (saved) await this.push(path, saved, got.revision);
+  }
+
+  /**
+   * The storyline board's records (Plotris storylines): each column, storyline and happening, after
+   * the world's and before the book's text. As for the world's records, an error ends the pass (the
+   * board is the writer's work) and the app never deletes a record. A book with no board costs
+   * nothing: no snapshot, no call.
+   */
+  private async syncPlotRecords(paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    const snap = await this.store.plotSnapshot(this.projectId);
+    const files = new Map(snap.files.map((f) => [f.path, f]));
+    const tombstones = new Set(snap.tombstones.map((t) => t.path));
+    for (const path of paths) {
+      if (tombstones.has(path)) await this.store.clearTombstone(this.projectId, path);
+      await this.handlePlotRecord(path, files.get(path), this.remote.get(path));
+    }
+  }
+
+  /**
+   * One record of the storyline board, carried as handleWorldRecord carries a world record (pulled
+   * when new or changed in the storage, pushed when changed here, put back when the storage lost
+   * it; never a conflict, never kept in History, never deleted; a later build's left alone), merged
+   * by mergePlotRecord, whose clash sentences go to "Needs your attention".
+   */
+  private async handlePlotRecord(path: string, local: SyncFile | undefined, remote: RemoteFile | undefined): Promise<void> {
+    if (!local) {
+      if (!remote || this.pushOnly) return;
+      const got = await this.read(path);
+      if (!got || isBlank(got.text)) return;
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path);
+      return;
+    }
+    const putBack = async (): Promise<void> => {
+      if (parsePlotRecord(path, local.text) !== null) await this.push(path, local, null);
+    };
+    if (!remote) return putBack();
+    if (remote.revision === local.remoteRev) {
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, remote.revision);
+      return;
+    }
+    if (this.pushOnly) return;
+    const got = await this.read(path);
+    if (!got) return putBack();
+    if (got.revision === local.remoteRev) {
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, got.revision);
+      return;
+    }
+    if (got.text === local.text) {
+      await this.store.markPushed(this.projectId, path, local.localRev, got.revision, local.text);
+      this.settled(path, got.revision);
+      return;
+    }
+    const mine = parsePlotRecord(path, local.text);
+    const theirs = parsePlotRecord(path, got.text);
+    if (theirs === 'newer') return;
+    if (mine === 'newer') {
+      if (!local.dirty && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
+      return;
+    }
+    if (!theirs) {
+      // Damaged there: put back. Too long for this version to read (another device's joins): left
+      // alone, and this copy kept as it is; it waits.
+      if (mine) return got.text.length <= MAX_PLOT_RECORD_CHARS ? this.push(path, local, got.revision) : undefined;
+      if (!local.dirty && !isBlank(got.text) && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
+      return;
+    }
+    // Unchanged here since the last sync: this copy is an ancestor of the storage's, which is taken
+    // as it is (a merge could mistake a long run of edits there for a change on both devices).
+    if (!local.dirty) {
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path);
+      return;
+    }
+    const remoteCopy = { text: got.text, remoteRev: got.revision };
+    if (!mine) {
+      if (await this.store.saveMergedPlot(this.projectId, path, got.text, local.localRev, remoteCopy)) this.pulled(path);
+      return;
+    }
+    const { merged: record, clashes } = mergePlotRecord(mine, theirs);
+    const merged = serializePlotRecord(record);
+    const same = merged === serializePlotRecord(theirs);
+    const text = same ? got.text : merged;
+    if (!(await this.store.saveMergedPlot(this.projectId, path, text, local.localRev, remoteCopy))) return; // changed meanwhile: the next pass looks again
+    for (const sentence of clashes) if (!this.result.clashes.includes(sentence)) this.result.clashes.push(sentence);
+    if (merged !== serializePlotRecord(mine)) this.result.pulled++;
     if (same) return this.settled(path, got.revision);
     const saved = await this.store.syncFile(this.projectId, path);
     if (saved) await this.push(path, saved, got.revision);

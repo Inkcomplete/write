@@ -4,13 +4,14 @@ import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
-import { cardIdOf, isBiblePath, isCardTextPath, isManuscriptPath, isPicturePath, isSharePath, isStatsPath, isWorldRecordPath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
+import { cardIdOf, isBiblePath, isCardTextPath, isManuscriptPath, isPicturePath, isPlotRecordPath, isSharePath, isStatsPath, isWorldRecordPath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
 import { pictureExtOfBytes } from '../project/pictures';
 import { MAX_PICTURE_BYTES } from '../storage/types';
 import type { BinderNode, SceneMeta } from '../project/types';
 import { parseShareFile } from '../share/shareRecord';
 import { parseCardFile, serializeCardFile } from '../world/cardFile';
 import { parseWorldRecord } from '../world/records';
+import { parsePlotRecord } from '../plot/records';
 
 const MANIFEST_PATH = 'project.json';
 /** The writer's settings, beside the book (never the API key: no vault file goes in a zip). */
@@ -157,6 +158,7 @@ function readZip(
     // A word record (step 10, preflight F23): stats/<device id>.json and nothing else under stats/.
     // A share record (step 11, preflight F13): shares/<id>.md and nothing else under shares/.
     // The world (Rule the World): a card's text, a placing or a board, and nothing else under world/.
+    // The storyline board (Plotris): a column, a storyline or a happening, and nothing else under plot/.
     if (
       path === MANIFEST_PATH ||
       path === SETTINGS_PATH ||
@@ -166,6 +168,7 @@ function readZip(
       isSharePath(path) ||
       isCardTextPath(path) ||
       isWorldRecordPath(path) ||
+      isPlotRecordPath(path) ||
       (withPictures && isPicturePath(path))
     ) {
       wanted.set(name, path);
@@ -207,6 +210,14 @@ function readZip(
       try {
         const text = decodeText(data);
         if (parseWorldRecord(path, text) !== null) files.set(path, text);
+      } catch {
+        // Not text: not a record.
+      }
+    } else if (isPlotRecordPath(path)) {
+      // A record of the storyline board, as a world record: only one that reads as a record at its own path (a later build's included) is taken.
+      try {
+        const text = decodeText(data);
+        if (parsePlotRecord(path, text) !== null) files.set(path, text);
       } catch {
         // Not text: not a record.
       }
@@ -255,7 +266,8 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
     // device's word record: only its own device ever changes it. So is a share record that
     // read as one above: the app changes one only through the store's saveShare.
     // A world record that read as one above is kept as it is too (Rule the World).
-    if (importableNote(path) || isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path)) {
+    // So is a record of the storyline board.
+    if (importableNote(path) || isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path) || isPlotRecordPath(path)) {
       toWrite.push({ path, text });
       continue;
     }

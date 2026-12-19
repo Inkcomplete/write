@@ -18,7 +18,7 @@ async function book(page: Page) {
 
 const binder = (page: Page) => page.getByRole('navigation', { name: 'Binder' });
 
-test('a section holds scenes (numbered 1.1.2) and a note page stays out of the numbers, counts, corkboard and plot grid', async ({ page }) => {
+test('a section holds scenes (numbered 1.1.2) and a note page stays out of the numbers, counts and corkboard', async ({ page }) => {
   await book(page);
   await expect(binder(page).getByText('9 words', { exact: true })).toBeVisible();
 
@@ -65,10 +65,6 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
   await expect(noon.getByText('1.1.2')).toBeVisible();
   await expect(noon.getByText('Section 1.1 · Untitled section')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Dawn', exact: true })).toHaveCount(0);
-
-  await page.getByRole('link', { name: /plot grid/i }).click();
-  await expect(page.getByRole('rowheader', { name: /Noon/ })).toContainText('1.1.2');
-  await expect(page.getByRole('rowheader', { name: /Dawn/ })).toHaveCount(0);
 });
 
 test('a section’s menu adds a scene inside that section, last, and opens it (owner, 8 Dec)', async ({ page }) => {

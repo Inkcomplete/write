@@ -18,7 +18,7 @@ async function book(page: Page) {
 
 const binder = (page: Page) => page.getByRole('navigation', { name: 'Binder' });
 
-test('labels and complete marks, set by keyboard, show in the binder, corkboard and plot grid and survive a reload', async ({ page }) => {
+test('labels and complete marks, set by keyboard, show in the binder and corkboard and survive a reload', async ({ page }) => {
   await book(page);
 
   // Label a scene from its row menu, by keyboard.
@@ -67,11 +67,6 @@ test('labels and complete marks, set by keyboard, show in the binder, corkboard 
   await expect(river.getByRole('heading')).toContainText('2 of 2 complete');
   await expect(river.getByRole('button', { name: 'Complete Dawn', exact: true })).toBeVisible();
   await expect(river.locator('.label-pill', { hasText: 'Check facts' })).toHaveClass(/label-violet/);
-
-  await page.getByRole('link', { name: /plot grid/i }).click();
-  const row = page.getByRole('rowheader', { name: /Dawn/ });
-  await expect(row.getByRole('link', { name: 'Complete Dawn' })).toBeVisible();
-  await expect(row.locator('.label-pill')).toHaveText('Check facts');
 });
 
 test('a chapter labelled “Needs review” by keyboard keeps its label after a reload, in the binder and on the corkboard', async ({ page }) => {

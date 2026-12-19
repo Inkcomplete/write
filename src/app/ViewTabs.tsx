@@ -13,7 +13,7 @@ const tabs = (kind: ProjectKind): { view: BookView; label: ReactNode }[] => [
 ];
 
 /**
- * Write (Script in a screenplay), Make a Scene (corkboard), Plotris (plot grid), Rule the World (world
+ * Write (Script in a screenplay), Make a Scene (corkboard), Plotris (storyline board), Rule the World (world
  * building) and Procrastinote (notes):
  * the views of one open book.
  */

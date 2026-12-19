@@ -1,13 +1,17 @@
 // Where a note belongs in the book as it is now (plan D6), and how its target is named (D3,
 // preflight F12, F13, F21, F34). Pure: nothing is ever written because a target moved or went;
 // this is worked out again each time from the binder, the scene index, the story bible and the
-// plot lines.
+// plot lines. Once the book has a storyline board (Plotris storylines), a note on a plot line or a
+// plot grid cell is read as a note on the board (src/plot/notes.ts): the storyline with the plot
+// line's id, the happening carried over from the cell; no note file is rewritten for it.
 import { findNode, formatSceneNumber, notePageIds, UNTITLED_NOTE } from '../project/binder';
 import { folderLevelLabel, UNTITLED_SCENE } from '../project/corkboard';
 import type { BibleMeta, BinderNode, PlotLine } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import type { Note } from './fold';
 import type { NoteTarget } from './types';
+import type { Plot } from '../plot/model';
+import { plotNoteHome, type PlotNoteHome } from '../plot/notes';
 
 export interface BookShape {
   binder: BinderNode[];
@@ -16,6 +20,8 @@ export interface BookShape {
   plotLines: PlotLine[];
   /** Ids with a file under trash/ (scenes and entries). */
   trashed: ReadonlySet<string>;
+  /** The storyline board, once read (src/plot/model.ts); absent or null while it is not, or for a book without one the old grid's rules apply. */
+  plot?: Plot | null;
 }
 
 export type Place =
@@ -33,10 +39,24 @@ const SCENE_GONE = gone('The scene this note was on is no longer in the book.');
 const FOLDER_GONE = gone('The chapter or section this note was on is no longer in the book.');
 const ENTRY_TRASHED: Place = { state: 'trashed', sentence: 'The story bible entry this note was on is in the trash.' };
 const ENTRY_GONE = gone('The story bible entry this note was on is no longer in the book.');
-const LINE_GONE = gone('The plot line this note was on was removed.');
-const CELL_GONE = gone('The plot grid cell this note was on is gone: its scene or plot line was removed.');
-const CELL_HIDDEN = gone('The plot grid cell this note was on is hidden while its scene is a sketchpad.');
+const LINE_GONE = gone('The storyline this note was on was removed.');
+const CELL_GONE = gone('The storyline or the scene this note was on was removed.');
+const CELL_HIDDEN = gone('This note, on a storyline at a scene, is hidden while the scene is a sketchpad.');
 const NOTE_MISSING = gone('The note this reply belonged to is missing.');
+const STORYLINE_OFF = gone('The storyline this note was on is not on the storyline board.');
+const HAPPENING_OFF = gone('The happening this note was on is not on the storyline board.');
+
+/** Where on the storyline board a note's target is, when the book has a board; null otherwise. */
+const boardHome = (t: NoteTarget, book: BookShape): PlotNoteHome | null => (book.plot ? plotNoteHome(t, book.plot) : null);
+
+/** A storyline's name, shown or removed, or the plot line's title; '' when none is known. */
+function storylineName(id: string, book: BookShape): string {
+  const p = book.plot;
+  return p?.storylines.find((s) => s.id === id)?.name ?? p?.removedStorylines.get(id) ?? book.plotLines.find((l) => l.id === id)?.title ?? '';
+}
+
+/** A happening's title, shown or removed; '' when it is not here. */
+const happeningTitle = (id: string, book: BookShape): string => book.plot?.happenings.get(id)?.title ?? book.plot?.removedTitles.get(id) ?? '';
 
 /** A scene (or note page) is live when the scene index has it and the binder names it (preflight F20). */
 const sceneLive = (id: string, book: BookShape): boolean =>
@@ -50,6 +70,9 @@ export function placeOf(note: Pick<Note, 'target' | 'missingNote'>, book: BookSh
   if (note.missingNote) return NOTE_MISSING;
   const t = note.target;
   if (t === null) return { state: 'loose' };
+  const home = boardHome(t, book);
+  if (home?.kind === 'storyline') return book.plot!.storylines.some((s) => s.id === home.id) ? { state: 'live' } : STORYLINE_OFF;
+  if (home?.kind === 'happening') return book.plot!.happenings.has(home.id) ? { state: 'live' } : HAPPENING_OFF;
   switch (t.kind) {
     case 'scene':
       return sceneLive(t.id, book) ? { state: 'live' } : book.trashed.has(t.id) ? SCENE_TRASHED : SCENE_GONE;
@@ -105,11 +128,17 @@ const numbered = (s: SceneName): string => (s.number === null ? s.title : `${s.n
 /**
  * The line that says what a note is on, as the lists show it: `On scene 2.3 Night ferry`,
  * `On “the words” in 2.3 Night ferry`, `On the note page “Ideas”`, `On The Storm`, `On the story
- * bible entry “Mara”`, `On the plot grid: Debt, scene 2.3 Night ferry`, `On the plot line “Debt”`,
+ * bible entry “Mara”`, `On the storyline “Debt” at scene 2.3 Night ferry`, `On the storyline “Debt”`,
  * `Loose note`. Named from the book as it is now: for a target that has gone, show `on` instead.
  */
 export function describeTarget(target: NoteTarget | null, book: BookShape): string {
   if (target === null) return 'Loose note';
+  const home = boardHome(target, book);
+  if (home?.kind === 'storyline') return `On the storyline “${storylineName(home.id, book)}”`;
+  if (home?.kind === 'happening') {
+    const title = happeningTitle(home.id, book);
+    return title ? `On the happening “${title}”` : 'On a happening of the storyline board';
+  }
   switch (target.kind) {
     case 'scene': {
       const s = sceneName(target.id, book);
@@ -127,10 +156,10 @@ export function describeTarget(target: NoteTarget | null, book: BookShape): stri
     case 'cell': {
       const s = sceneName(target.scene, book);
       const scene = s.number === null ? `“${s.title}”` : `scene ${s.number} ${s.title}`;
-      return `On the plot grid: ${lineTitle(target.line, book)}, ${scene}`;
+      return `On the storyline “${lineTitle(target.line, book)}” at ${scene}`;
     }
     case 'plotline':
-      return `On the plot line “${lineTitle(target.id, book)}”`;
+      return `On the storyline “${lineTitle(target.id, book)}”`;
   }
 }
 
@@ -141,6 +170,9 @@ export function describeTarget(target: NoteTarget | null, book: BookShape): stri
  */
 export function onText(target: NoteTarget | null, book: BookShape): string {
   if (target === null) return '';
+  const home = boardHome(target, book);
+  if (home?.kind === 'storyline') return storylineName(home.id, book);
+  if (home?.kind === 'happening') return happeningTitle(home.id, book);
   switch (target.kind) {
     case 'scene':
       return numbered(sceneName(target.id, book));

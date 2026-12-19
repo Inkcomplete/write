@@ -31,7 +31,7 @@ const ON: [NotesFilters['on'], string][] = [
   ['scenes', 'Scenes'],
   ['folders', 'Chapters and sections'],
   ['bible', 'Story bible'],
-  ['plot', 'Plot grid'],
+  ['plot', 'Storylines'],
   ['loose', 'Loose notes'],
   ['pages', 'Sketchpads'],
   ['detached', 'No longer in the book'],

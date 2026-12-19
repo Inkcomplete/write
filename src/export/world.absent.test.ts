@@ -23,9 +23,16 @@ vi.mock('../sync/syncScheduler', async (original) => ({ ...(await original<typeo
 
 let store: ProjectStore;
 beforeEach(async () => {
+  // The clock is held still: a change bumps the book's `updated`, which is the e-book's modified
+  // date (whole seconds); held, the e-book differs only if the change's content reaches it.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-19T10:00:00.000Z'));
   store = await freshStore();
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 

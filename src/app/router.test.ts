@@ -208,6 +208,9 @@ describe('the target filter', () => {
     expect(targetParam({ kind: 'entry', id: 'e1' })).toBe('entry:e1');
     expect(targetParam({ kind: 'plotline', id: 'p1' })).toBe('plotline:p1');
     expect(targetParam({ kind: 'cell', scene: 's1', line: 'p1' })).toBe('cell:s1:p1');
+    // A happening's note is keyed by the happening, never by its storyline's key (storyline board).
+    expect(targetParam({ kind: 'plotline', id: 'p1', happening: 'h1' })).toBe('happening:h1');
+    expect(parseTargetParam('happening:h1')).toEqual({ kind: 'happening', id: 'h1' });
     const r = parseHash(notesHref('x', { target: targetParam({ kind: 'cell', scene: 's1', line: 'p1' }) }));
     expect(r.name === 'book' && notesFilters(r.query).target).toBe('cell:s1:p1');
   });
@@ -231,6 +234,7 @@ describe('noteTargetHref', () => {
   it('goes to a plot grid cell or a plot line (Task 9)', () => {
     expect(noteTargetHref('x', note({ kind: 'cell', scene: 's1', line: 'p1' }))).toBe('#/p/x/plot?cell=s1%3Ap1');
     expect(noteTargetHref('x', note({ kind: 'plotline', id: 'p1' }))).toBe('#/p/x/plot?line=p1');
+    expect(noteTargetHref('x', note({ kind: 'plotline', id: 'p1', happening: 'h1' }))).toBe('#/p/x/plot?happening=h1');
     const r = parseHash('#/p/x/plot?cell=s1%3Ap1');
     expect(r).toEqual(book('plot'));
     expect(r.name === 'book' && r.query.get('cell')).toBe('s1:p1');
