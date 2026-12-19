@@ -35,7 +35,7 @@ import { useDismissOutside } from './useMenu';
 import { usePlot } from './usePlot';
 import { useNoteCounts } from './noteCounts';
 import { navigate, notesHref, useRoute } from './router';
-import { dropEdit, keptEditFor, useKeptEdits } from './keptEdits';
+import { dropEdit, keptEditFor, settleKeptEdits, useKeptEdits } from './keptEdits';
 import { dropNote, useKeptNotes, type KeptNote } from './keptNotes';
 import { plural } from './format';
 import {
@@ -225,6 +225,11 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
         if (now.projectId === projectId && now.loaded === 'ready' && !now.plot.exists) setCarryFailed(true);
       });
   }, [loaded, plot.exists, hasLines, projectId]);
+
+  // Kept words the board holds by now (saved since, or kept by mistake) are forgotten.
+  useEffect(() => {
+    if (loaded === 'ready') settleKeptEdits(projectId, plot);
+  }, [loaded, plot, projectId]);
 
   // Focus to restore once the board has redrawn.
   const pendingFocus = useRef<string | null>(null);

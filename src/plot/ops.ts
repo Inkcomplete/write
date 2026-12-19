@@ -93,16 +93,20 @@ function defaultName(word: string, taken: readonly string[]): string {
   return `${word} ${n}`;
 }
 
+/** A happening's title as the board keeps it: one line, trimmed. */
+export const normalHappeningTitle = (title: string): string => oneLine(title, Infinity).trim();
+/** A happening's text as the board keeps it: blank lines before and white space after go; the writer's indentation stays. */
+export const normalHappeningText = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+
 function checkTitle(title: string, now?: string): string {
-  const v = oneLine(title, Infinity).trim();
+  const v = normalHappeningTitle(title);
   if (!v) throw new PlotError('title-required');
   const len = [...v].length;
   if (len > MAX_HAPPENING_TITLE && (now === undefined || len > [...now].length)) throw new PlotError('title-too-long');
   return v;
 }
 function checkText(text: string, now?: string): string {
-  // Blank lines before and white space after go; the writer's indentation stays.
-  const v = text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+  const v = normalHappeningText(text);
   const len = [...v].length;
   if (len > MAX_HAPPENING_TEXT && (now === undefined || len > [...now].length)) throw new PlotError('text-too-long');
   return v;

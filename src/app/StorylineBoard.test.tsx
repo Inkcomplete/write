@@ -6,7 +6,7 @@ import { addScene, freshStore, openApp } from './testing';
 import { resetProject } from './useProject';
 import { usePlot } from './usePlot';
 import { flushPendingSave } from './autosave';
-import { resetKeptEdits, useKeptEdits } from './keptEdits';
+import { reloadKeptEdits, resetKeptEdits, useKeptEdits } from './keptEdits';
 import { EMPTY_DO, EMPTY_DRY } from './storylineWords';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -121,6 +121,37 @@ describe('the storyline board', () => {
     await screen.findByRole('article', { name: 'Runs away' });
     await waitFor(() => expect(plot().happenings.get(s.leaves)).toMatchObject({ title: 'Runs away', text: 'At dawn. In the rain.' }));
     expect(edit).toHaveBeenCalledTimes(2);
+  });
+
+  it('a text ending in a new line or a title ending in a space is saved, and Done closes the card without a warning', async () => {
+    const s = await seed();
+    const user = userEvent.setup();
+    await open();
+    await user.click(await screen.findByRole('button', { name: 'Leaves home' }));
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await user.type(title, ' ');
+    const text = screen.getByRole('textbox', { name: 'Text' });
+    await user.click(text);
+    await user.type(text, ' She runs.{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await screen.findByRole('article', { name: 'Leaves home' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/were not saved/)).toBeNull();
+    expect(useKeptEdits.getState().edits).toEqual([]);
+    expect(plot().happenings.get(s.leaves)).toMatchObject({ title: 'Leaves home', text: 'At dawn. She runs.' });
+  });
+
+  it('a warning kept by mistake for words the board already holds clears itself', async () => {
+    const s = await seed();
+    sessionStorage.setItem(
+      'inkcomplete:plot-kept-happenings',
+      JSON.stringify([{ projectId: pid, id: s.leaves, text: 'At dawn.\n', title: 'Leaves home ', problem: 'failed', label: 'Leaves home' }]),
+    );
+    reloadKeptEdits();
+    await open();
+    const card = await screen.findByRole('article', { name: 'Leaves home' });
+    await waitFor(() => expect(useKeptEdits.getState().edits).toEqual([]));
+    expect(within(card).queryByText(/were not saved/)).toBeNull();
   });
 
   it('a save that fails keeps the words in the field and says so', async () => {

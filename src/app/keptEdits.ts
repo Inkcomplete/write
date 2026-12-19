@@ -7,7 +7,8 @@
 // saveEdit is the one way a title or text is saved: usePlot.commitHappening, called when the writer
 // is done with the field (leaves it, presses Enter in the title, or leaves the view), never per key.
 import { create } from 'zustand';
-import { usePlot } from './usePlot';
+import { heldAlready, usePlot } from './usePlot';
+import type { Plot } from '../plot/model';
 import { trackCellSave } from './pendingCellSaves';
 import type { PlotProblem } from '../plot/ops';
 
@@ -66,9 +67,35 @@ export function dropEdit(key: Pick<KeptEdit, 'projectId' | 'id'>, field?: 'title
   put(rest);
 }
 
+/**
+ * Forgets kept words the board already holds (as it keeps them: white space it drops is no
+ * difference), so a warning kept by mistake, or for words saved since, clears itself.
+ */
+export function settleKeptEdits(projectId: string, plot: Plot): void {
+  const edits = useKeptEdits.getState().edits;
+  let changed = false;
+  const next = edits.flatMap((e) => {
+    if (e.projectId !== projectId || !plot.happenings.has(e.id)) return [e];
+    const left = { ...e };
+    for (const field of ['title', 'text'] as const) {
+      if (left[field] !== undefined && heldAlready(plot, e.id, { [field]: left[field] })) {
+        delete left[field];
+        changed = true;
+      }
+    }
+    return left.title === undefined && left.text === undefined ? [] : [left];
+  });
+  if (changed) put(next);
+}
+
 /** Test-only. */
 export function resetKeptEdits(): void {
   put([]);
+}
+
+/** Test-only: reads sessionStorage again, as a new page would. */
+export function reloadKeptEdits(): void {
+  useKeptEdits.setState({ edits: load() });
 }
 
 /**
@@ -88,8 +115,7 @@ export function saveEdit(projectId: string, id: string, field: 'title' | 'text',
       keep('failed');
       return false;
     }
-    const now = state.plot.happenings.get(id);
-    if (now && now[field] === value) {
+    if (heldAlready(state.plot, id, { [field]: value })) {
       dropEdit({ projectId, id }, field);
       return true;
     }

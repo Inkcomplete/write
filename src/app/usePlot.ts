@@ -8,7 +8,7 @@ import type { StoreApi, UseBoundStore } from 'zustand';
 import { getStore } from './store';
 import type { ProjectStore } from '../store/projectStore';
 import { buildPlot, type Plot } from '../plot/model';
-import { PlotError, type PlotProblem } from '../plot/ops';
+import { PlotError, normalHappeningText, normalHappeningTitle, type PlotProblem } from '../plot/ops';
 import { requestSync } from '../sync/syncScheduler';
 
 export interface PlotState {
@@ -31,13 +31,21 @@ export interface PlotState {
   /**
    * The save-on-commit path for a happening's title or text: call it when the writer is done with
    * the field (it loses focus, or Enter in the title), never on each key. Keep what is typed in the
-   * screen until then. Unchanged from what is shown: nothing written, no sync, false. Otherwise
-   * act(editHappening): true when saved, false when refused (see `failure`).
+   * screen until then. True when the board holds it afterwards: saved, or held already as the board
+   * keeps it (white space it drops is no change; nothing written, no sync). False only when refused or
+   * failed (see `failure`).
    */
   commitHappening(id: string, change: { title?: string; text?: string }): Promise<boolean>;
 }
 
 const EMPTY: Plot = buildPlot([]);
+
+/** The board already holds this title and text, as it would keep them. */
+export function heldAlready(plot: Plot, id: string, change: { title?: string; text?: string }): boolean {
+  const now = plot.happenings.get(id);
+  if (!now) return false;
+  return (change.title === undefined || normalHappeningTitle(change.title) === now.title) && (change.text === undefined || normalHappeningText(change.text) === now.text);
+}
 const initial = { projectId: null, plot: EMPTY, loaded: 'loading' as const, failure: null };
 
 let loadToken = 0;
@@ -82,9 +90,10 @@ export const usePlot: UseBoundStore<StoreApi<PlotState>> = create<PlotState>()((
     },
 
     async commitHappening(id, change) {
-      const now = get().plot.happenings.get(id);
-      if (now && (change.title === undefined || change.title === now.title) && (change.text === undefined || change.text === now.text)) return false;
-      return (await get().act((store, projectId) => store.editHappening(projectId, id, change))) === true;
+      // Held already, as the board keeps it (white space the board drops is no change): a success, with no write.
+      if (heldAlready(get().plot, id, change)) return true;
+      // Written, or nothing to write after all: either way the board holds it. Only a refusal or a failure is false.
+      return (await get().act((store, projectId) => store.editHappening(projectId, id, change))) !== null;
     },
 
     async carryOver() {

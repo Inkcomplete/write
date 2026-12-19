@@ -64,14 +64,14 @@ describe('usePlot', () => {
     expect(p().failure).toBeNull();
   });
 
-  it('commitHappening saves a title or text once, when the writer is done with it; unchanged writes and syncs nothing', async () => {
+  it('commitHappening saves a title or text once, when the writer is done with it; unchanged is held already: no write, no sync', async () => {
     await p().load(pid);
     const c = (await p().act((s, id) => s.addPlotColumn(id, { name: 'Opening' })))!;
     const s = (await p().act((st, id) => st.addStoryline(id, { name: 'Mira' })))!;
     const h = (await p().act((st, id) => st.addHappening(id, { columnId: c, storylineId: s, title: 'Leaves', text: 'At dawn.' })))!;
     vi.mocked(requestSync).mockClear();
     const edit = vi.spyOn(store, 'editHappening');
-    expect(await p().commitHappening(h, { title: 'Leaves', text: 'At dawn.' })).toBe(false);
+    expect(await p().commitHappening(h, { title: 'Leaves', text: 'At dawn.' })).toBe(true);
     expect(edit).not.toHaveBeenCalled();
     expect(requestSync).not.toHaveBeenCalled();
     expect(await p().commitHappening(h, { text: 'At dawn, alone.' })).toBe(true);
@@ -79,6 +79,22 @@ describe('usePlot', () => {
     expect(requestSync).toHaveBeenCalledTimes(1);
     expect(await p().commitHappening(h, { title: '' })).toBe(false);
     expect(p().failure).toBe('title-required');
+  });
+
+  it('commitHappening: a title or text that only differs by the white space the board drops is held already, so it is a success with no write', async () => {
+    await p().load(pid);
+    const c = (await p().act((s, id) => s.addPlotColumn(id, { name: 'Opening' })))!;
+    const s = (await p().act((st, id) => st.addStoryline(id, { name: 'Mira' })))!;
+    const h = (await p().act((st, id) => st.addHappening(id, { columnId: c, storylineId: s, title: 'Leaves', text: 'At dawn.' })))!;
+    const edit = vi.spyOn(store, 'editHappening');
+    expect(await p().commitHappening(h, { text: 'At dawn.\n' })).toBe(true);
+    expect(await p().commitHappening(h, { text: 'At dawn. ' })).toBe(true);
+    expect(await p().commitHappening(h, { title: ' Leaves ' })).toBe(true);
+    expect(edit).not.toHaveBeenCalled();
+    // A real change with trailing white space is saved trimmed.
+    expect(await p().commitHappening(h, { text: 'At dusk.\n\n' })).toBe(true);
+    expect(p().plot.happenings.get(h)?.text).toBe('At dusk.');
+    expect(p().failure).toBeNull();
   });
 
   it('carryOver: once, for a book with plot lines and no board; asks for a sync when it wrote', async () => {
