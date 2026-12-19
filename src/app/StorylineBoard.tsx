@@ -14,17 +14,15 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
-  closestCenter,
-  pointerWithin,
   useDroppable,
   useSensor,
   useSensors,
   type Announcements,
-  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext, horizontalListSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { boardCollide, boardKeyboardCoordinates, kindOf } from './boardDrag';
 import ModuleName from './ModuleName';
 import ConfirmDialog from './ConfirmDialog';
 import HappeningCard, { type HappeningAction, type StorylineName } from './HappeningCard';
@@ -81,23 +79,7 @@ interface Said {
   n: number;
 }
 
-const kindOf = (id: string) => id.slice(0, id.indexOf(':'));
 const idOf = (id: string) => id.slice(id.indexOf(':') + 1);
-
-/** A drag picks among its own kind only: a column among columns, a storyline among rows, a happening among cards and cells. */
-const collide: CollisionDetection = (args) => {
-  const kind = kindOf(String(args.active.id));
-  const own = args.droppableContainers.filter((d) => {
-    const k = kindOf(String(d.id));
-    return kind === 'hap' ? k === 'hap' || k === 'cell' : k === kind;
-  });
-  const scoped = { ...args, droppableContainers: own };
-  const hits = pointerWithin(scoped);
-  if (args.pointerCoordinates && !hits.length) return kind === 'hap' ? [] : closestCenter(scoped);
-  const found = hits.length ? hits : closestCenter(scoped);
-  const cards = found.filter((h) => kindOf(String(h.id)) !== 'cell');
-  return cards.length ? cards : found;
-};
 
 /** One cell: the happenings whose home row and column it is, an add field, and its Add button. */
 function Cell({
@@ -473,7 +455,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
   };
 
   // ---- drag and drop ----
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: boardKeyboardCoordinates }));
   const nameOfDrag = (dragId: string): string => {
     const k = kindOf(dragId);
     const id = idOf(dragId);
@@ -647,7 +629,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
       {!emptyBoard && (
         <DndContext
           sensors={sensors}
-          collisionDetection={collide}
+          collisionDetection={boardCollide}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           onDragCancel={() => setDragging(null)}
