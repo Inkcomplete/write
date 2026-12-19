@@ -641,7 +641,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
           }}
         >
           <div className="sl-scroll" ref={scroller}>
-            <StorylineLines plot={plot} area={scroller} />
+            <StorylineLines plot={plot} />
             <table className="sl-table">
               <caption className="sr-only">
                 Storyline board. Each row is a storyline and each column is a part of the book. Each cell lists that storyline’s happenings there.

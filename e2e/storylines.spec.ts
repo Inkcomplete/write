@@ -156,8 +156,14 @@ test('builds a board from empty with the keyboard only, and a reload keeps it', 
   await press(page.getByRole('group', { name: 'Storyline “Tov”' }).getByRole('button', { name: 'Move up' }));
   await expect.poll(() => rows(page)).toEqual(['Tov', 'Mira']);
 
-  // The lines are drawn, one per storyline with a card, and are hidden from screen readers.
-  await expect(page.locator('svg.sl-lines')).toHaveAttribute('aria-hidden', 'true');
+  // The lines are drawn between a storyline's happenings, and are hidden from screen readers;
+  // they are drawn again when Plotris is opened from another view.
+  const lines = page.locator('svg.sl-lines');
+  await expect(lines).toHaveAttribute('aria-hidden', 'true');
+  await expect(lines.locator('path')).not.toHaveCount(0);
+  await page.getByRole('link', { name: 'Write' }).first().click();
+  await openPlotris(page);
+  await expect(page.locator('svg.sl-lines path')).not.toHaveCount(0);
 
   await page.waitForTimeout(400);
   await page.reload();
@@ -191,9 +197,13 @@ test('drags a happening to another storyline and column, with a mouse and with t
   await expect(cell(page, 'Tov', 'The crossing').getByRole('article', { name: 'Leaves home' })).toBeVisible();
 
   // The keyboard: Space picks the card up, an arrow moves it, Space puts it down.
+  // Each key waits for what a screen reader hears, as dnd-kit measures the board between them.
+  const heard = page.locator('[id^="DndLiveRegion"]');
   await handle.focus();
   await page.keyboard.press('Space');
+  await expect(heard).toHaveText('Picked up “Leaves home”.');
   await page.keyboard.press('ArrowLeft');
+  await expect(heard).toHaveText('Over Tov in “Opening”.');
   await page.keyboard.press('Space');
   await expect(status(page)).toHaveText(/Moved “Leaves home” to Tov in “Opening”, 1 of 1\./);
   await expect(cell(page, 'Tov', 'Opening').getByRole('article', { name: 'Leaves home' })).toBeVisible();
