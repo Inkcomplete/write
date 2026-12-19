@@ -155,6 +155,15 @@ describe('the dialog', () => {
     await waitFor(() => expect(within(postIt).getByRole('button', { name: /^Attach to…: / })).toHaveFocus());
   });
 
+  it('a note on an old plot grid cell not on the board starts on a place, never on making it loose', async () => {
+    await noteOn('n1', { kind: 'cell', scene: ferry, line: 'oldline00001' }, 'On a cell');
+    await openNotes();
+    const { dialog } = await attachDialog(/^Note on /);
+    expect(within(dialog).getByRole('radio', { name: 'Nothing: make it a loose note' })).not.toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: 'A scene or sketchpad' })).toBeChecked();
+    expect(within(dialog).getByRole('combobox', { name: 'Scene' })).toHaveValue(ferry);
+  });
+
   it('attaching to where it is already writes nothing', async () => {
     await noteOn('n1', { kind: 'folder', id: 'ch1' }, 'On the chapter');
     await openNotes();

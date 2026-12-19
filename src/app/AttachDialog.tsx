@@ -71,13 +71,17 @@ export function attachChoices(book: BookShape): {
   return { scenes, folders, entries, lines, happenings };
 }
 
-/** Where the note is now, as the dialog's starting choice (an old plot grid cell's: the happening carried over from it). */
+/**
+ * Where the note is now, as the dialog's starting choice. An old plot grid cell's: the happening
+ * carried over from it, or, when that is not on the board (not yet carried over, or gone), the cell's scene (never "make it loose",
+ * which would drop where it was at one press of Attach).
+ */
 function startOf(note: Note, book: BookShape): { kind: AttachKind; id: string } {
   const t = note.target;
   if (!t) return { kind: 'loose', id: '' };
   const home = book.plot ? plotNoteHome(t, book.plot) : null;
-  if (home) return { kind: home.kind === 'happening' ? 'happening' : 'plotline', id: home.id };
-  if (t.kind === 'cell') return { kind: 'loose', id: '' };
+  if (home && (home.kind !== 'happening' || book.plot!.happenings.has(home.id))) return { kind: home.kind === 'happening' ? 'happening' : 'plotline', id: home.id };
+  if (t.kind === 'cell') return { kind: 'scene', id: t.scene };
   return { kind: t.kind, id: t.id };
 }
 
