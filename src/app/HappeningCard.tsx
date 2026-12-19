@@ -37,17 +37,27 @@ function CardEditor({
   happening,
   kept,
   onDone,
+  onSaved,
 }: {
   projectId: string;
   happening: PlotHappening;
   kept?: KeptEdit;
   /** Editing is over: `focus` puts focus back on the card's title. */
   onDone(focus: boolean): void;
+  /** A field was saved, to say so on the status line. */
+  onSaved(field: 'title' | 'text'): void;
 }) {
   const id = useId();
   const [title, setTitle] = useState(kept?.title ?? happening.title);
   const [text, setText] = useState(kept?.text ?? happening.text);
   const [problem, setProblem] = useState<string | null>(kept ? notSavedText(kept.problem) : null);
+  // Which fields did not save: only those are marked.
+  const badNow = useRef({ title: kept?.title !== undefined, text: kept?.text !== undefined });
+  const [bad, setBad] = useState(badNow.current);
+  const mark = (field: 'title' | 'text', failed: boolean) => {
+    badNow.current = { ...badNow.current, [field]: failed };
+    setBad(badNow.current);
+  };
   const now = useRef({ title, text });
   const saved = useRef({ title: happening.title, text: happening.text });
   const done = useRef(false);
@@ -75,8 +85,11 @@ function CardEditor({
     const ok = await saveEdit(projectId, happening.id, field, value, happening.title);
     if (ok) {
       saved.current = { ...saved.current, [field]: value };
-      setProblem(null);
+      mark(field, false);
+      if (!badNow.current.title && !badNow.current.text) setProblem(null);
+      onSaved(field);
     } else {
+      mark(field, true);
       setProblem(notSavedText(keptEditFor(useKeptEdits.getState().edits, projectId, happening.id)?.problem ?? 'failed'));
     }
     return ok;
@@ -111,8 +124,8 @@ function CardEditor({
           ref={titleBox}
           value={title}
           maxLength={titleLimit}
-          aria-describedby={[problem ? `${id}-err` : '', `${id}-hint`].filter(Boolean).join(' ')}
-          aria-invalid={problem ? true : undefined}
+          aria-describedby={[problem && bad.title ? `${id}-err` : '', `${id}-hint`].filter(Boolean).join(' ')}
+          aria-invalid={problem && bad.title ? true : undefined}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={() => void save('title')}
           onKeyDown={(e) => {
@@ -125,7 +138,15 @@ function CardEditor({
       </label>
       <label className="sl-field">
         <span>Text</span>
-        <textarea value={text} maxLength={textLimit} rows={3} aria-describedby={`${id}-hint`} onChange={(e) => setText(e.target.value)} onBlur={() => void save('text')} />
+        <textarea
+          value={text}
+          maxLength={textLimit}
+          rows={3}
+          aria-describedby={[problem && bad.text ? `${id}-err` : '', `${id}-hint`].filter(Boolean).join(' ')}
+          aria-invalid={problem && bad.text ? true : undefined}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => void save('text')}
+        />
       </label>
       {problem && (
         <p id={`${id}-err`} role="alert" className="plot-note-error">
@@ -133,7 +154,7 @@ function CardEditor({
         </p>
       )}
       <p id={`${id}-hint`} className="plot-note-hint">
-        Saved when you leave a field. Enter in the title saves and closes. Escape cancels.
+        Saved when you leave a field. Enter in the title saves and closes. Escape closes, dropping what you typed in the field you are in.
       </p>
       <div className="sl-editor-actions">
         <button type="button" onClick={() => void finish(true)}>
@@ -174,6 +195,7 @@ const HappeningCard = memo(function HappeningCard({
   onDismissMenu,
   onAction,
   onDoneEditing,
+  onSavedField,
 }: {
   projectId: string;
   happening: PlotHappening;
@@ -195,6 +217,8 @@ const HappeningCard = memo(function HappeningCard({
   onDismissMenu(): void;
   onAction(id: string, action: HappeningAction): void;
   onDoneEditing(id: string, focus: boolean): void;
+  /** A title or text was saved. */
+  onSavedField(id: string, field: 'title' | 'text'): void;
 }) {
   const h = happening;
   const titleId = useId();
@@ -208,7 +232,7 @@ const HappeningCard = memo(function HappeningCard({
     <li ref={sort.setNodeRef} style={style} className={cls} data-happening={h.id} data-menu-root={`hap:${h.id}`} {...rootProps}>
       <article aria-labelledby={titleId}>
         {editing ? (
-          <CardEditor projectId={projectId} happening={h} kept={kept} onDone={(focus) => onDoneEditing(h.id, focus)} />
+          <CardEditor projectId={projectId} happening={h} kept={kept} onDone={(focus) => onDoneEditing(h.id, focus)} onSaved={(field) => onSavedField(h.id, field)} />
         ) : (
           <>
             <div className="sl-card-top">

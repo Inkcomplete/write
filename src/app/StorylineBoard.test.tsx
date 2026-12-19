@@ -141,6 +141,41 @@ describe('the storyline board', () => {
     expect(plot().happenings.get(s.leaves)).toMatchObject({ title: 'Leaves home', text: 'At dawn. She runs.' });
   });
 
+  it('saving a title or a text says so on the status line', async () => {
+    await seed();
+    const user = userEvent.setup();
+    await open();
+    await user.click(await screen.findByRole('button', { name: 'Leaves home' }));
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await user.clear(title);
+    await user.type(title, 'Runs away');
+    await user.click(screen.getByRole('textbox', { name: 'Text' }));
+    await waitFor(() => expect(status()).toHaveTextContent('Saved the title of “Runs away”.'));
+    await user.type(screen.getByRole('textbox', { name: 'Text' }), ' Barefoot.');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(status()).toHaveTextContent('Saved the text of “Runs away”.'));
+  });
+
+  it('marks only the field that did not save', async () => {
+    const s = await seed();
+    const user = userEvent.setup();
+    await open();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await user.click(await screen.findByRole('button', { name: 'Leaves home' }));
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    const text = screen.getByRole('textbox', { name: 'Text' });
+    vi.spyOn(store, 'editHappening').mockRejectedValue(new Error('disk full'));
+    await user.click(text);
+    await user.type(text, ' Barefoot.');
+    await user.click(title);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not saved.');
+    expect(text).toHaveAttribute('aria-invalid', 'true');
+    expect(title).not.toHaveAttribute('aria-invalid');
+    expect(text.getAttribute('aria-describedby')).toContain(screen.getByRole('alert').id);
+    vi.mocked(store.editHappening).mockRestore();
+    expect(s.leaves).toBeTruthy();
+  });
+
   it('a warning kept by mistake for words the board already holds clears itself', async () => {
     const s = await seed();
     sessionStorage.setItem(

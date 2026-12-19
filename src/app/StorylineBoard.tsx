@@ -760,6 +760,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
                                   }}
                                   onDismissMenu={closeMenu}
                                   onAction={onHappeningAction}
+                                  onSavedField={(id, field) => say(`Saved the ${field} of “${usePlot.getState().plot.happenings.get(id)?.title ?? ''}”.`)}
                                   onDoneEditing={(id, focus) => {
                                     setEditing((e) => (e === id ? null : e));
                                     if (focus) focusAfter(`[data-hap-open="${id}"]`);
