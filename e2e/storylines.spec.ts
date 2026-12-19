@@ -202,8 +202,12 @@ test('drags a happening to another storyline and column, with a mouse and with t
   await handle.focus();
   await page.keyboard.press('Space');
   await expect(heard).toHaveText('Picked up “Leaves home”.');
-  await page.keyboard.press('ArrowLeft');
-  await expect(heard).toHaveText('Over Tov in “Opening”.');
+  // dnd-kit starts listening for arrows a moment after the pick-up: an arrow pressed before that is
+  // not taken. Opening is the first column, so a second press cannot overshoot.
+  await expect(async () => {
+    await page.keyboard.press('ArrowLeft');
+    await expect(heard).toHaveText('Over Tov in “Opening”.', { timeout: 1000 });
+  }).toPass();
   await page.keyboard.press('Space');
   await expect(status(page)).toHaveText(/Moved “Leaves home” to Tov in “Opening”, 1 of 1\./);
   await expect(cell(page, 'Tov', 'Opening').getByRole('article', { name: 'Leaves home' })).toBeVisible();
