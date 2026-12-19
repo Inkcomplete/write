@@ -92,12 +92,34 @@ export function stampsOf(r: PlotRecord): Record<string, string> {
   return out;
 }
 
-/** Whether the item is removed: its removal says gone, and nothing of it was set later than the remover saw. */
+/** The key under which a removal remembers the column a happening was in when removed. */
+const SEEN_COLUMN = 'column:';
+
+/**
+ * What a removal of `r` sees: the time of every register (stampsOf), and for a happening the column
+ * it is in (`column:<id>`, its time the cell's), so a later change of its place in that column
+ * alone (a renumbering) is not taken for a change.
+ */
+export function removalSeen(r: PlotRecord): Record<string, string> {
+  const seen = stampsOf(r);
+  if (r.kind === 'happening') seen[`${SEEN_COLUMN}${r.value.cell.v.column}`] = r.value.cell.at;
+  return seen;
+}
+
+/**
+ * Whether the item is removed: its removal says gone, and nothing of it was set later than the remover
+ * saw. An order (a column's or storyline's place, a happening's place within a column it was seen
+ * in) is not a change: a renumbering on another device does not bring it back.
+ */
 export function isRemoved(r: PlotRecord): boolean {
   const bin = r.value.bin.v;
   if (!bin.gone) return false;
   // A register the remover did not see at all counts as seen never set (EPOCH).
-  return Object.entries(stampsOf(r)).every(([k, at]) => moment(at) <= moment(bin.seen[k] ?? EPOCH));
+  return Object.entries(stampsOf(r)).every(([k, at]) => {
+    if (k === 'order') return true;
+    if (k === 'cell' && r.kind === 'happening' && Object.hasOwn(bin.seen, `${SEEN_COLUMN}${r.value.cell.v.column}`)) return true;
+    return moment(at) <= moment(bin.seen[k] ?? EPOCH);
+  });
 }
 
 /** Reads every record under plot/ among `files`. Never throws. */

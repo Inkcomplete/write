@@ -6,12 +6,13 @@
 //   the other (src/plot/textReg.ts), and says so;
 // - every other field is a register: the later wins (src/world/registers.ts);
 // - an item removed on one device and changed on the other comes back (src/plot/model.ts
-//   isRemoved), and says so.
+//   isRemoved), and says so; removed on both stays removed, silently (mergeBin); a renumbering of
+//   an order alone is not a change.
 // Whichever device merges, in whichever order, the record ends up the same.
 import { mergeReg } from '../world/registers';
 import { isRemoved } from '../plot/model';
 import { mergeText, type TextClash } from '../plot/textReg';
-import type { ColumnRec, HappeningRec, PlotRecord, Reg, StorylineRec } from '../plot/types';
+import type { ColumnRec, HappeningRec, PlotRecord, Reg, Removal, StorylineRec } from '../plot/types';
 
 /** Keys this version does not know, from both sides, this device's winning; undefined when there are none. */
 function mergeExtra(local: Record<string, unknown> | undefined, remote: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
@@ -33,6 +34,22 @@ function mergeKeyed<T>(local: Record<string, Reg<T>>, remote: Record<string, Reg
       return [k, l && r ? mergeReg(l, r) : (l ?? r)!];
     }),
   );
+}
+
+/**
+ * Two removals. Removed on both devices: one removal that saw what either saw (the later time of
+ * each register), so an edit one remover made before removing does not bring it back. Otherwise
+ * the later register, as any other.
+ */
+function mergeBin(a: Reg<Removal>, b: Reg<Removal>): Reg<Removal> {
+  if (!a.v.gone || !b.v.gone) return mergeReg(a, b);
+  const later = mergeReg(a, b);
+  const seen: Record<string, string> = {};
+  for (const k of [...new Set([...Object.keys(a.v.seen), ...Object.keys(b.v.seen)])].sort()) {
+    const [x, y] = [a.v.seen[k], b.v.seen[k]];
+    seen[k] = x === undefined ? y! : y === undefined ? x : mergeReg({ v: 0, at: x }, { v: 0, at: y }).at;
+  }
+  return { v: { gone: true, seen }, at: later.at };
 }
 
 const WHAT = { column: 'Column', storyline: 'Storyline', happening: 'The happening' } as const;
@@ -58,7 +75,7 @@ export function mergePlotRecord(local: PlotRecord, remote: PlotRecord): { merged
     const [l, r] = [local.value, remote.value as ColumnRec];
     const name = mergeText(l.name, r.name, null);
     clashes.push(...renamed('column', name.clash, name.reg.v, l.name.v, r.name.v));
-    merged = { kind: 'column', value: withExtra<ColumnRec>({ id: l.id, name: name.reg, order: mergeReg(l.order, r.order), bin: mergeReg(l.bin, r.bin) }, mergeExtra(l.extra, r.extra)) };
+    merged = { kind: 'column', value: withExtra<ColumnRec>({ id: l.id, name: name.reg, order: mergeReg(l.order, r.order), bin: mergeBin(l.bin, r.bin) }, mergeExtra(l.extra, r.extra)) };
   } else if (local.kind === 'storyline') {
     const [l, r] = [local.value, remote.value as StorylineRec];
     const name = mergeText(l.name, r.name, null);
@@ -66,7 +83,7 @@ export function mergePlotRecord(local: PlotRecord, remote: PlotRecord): { merged
     merged = {
       kind: 'storyline',
       value: withExtra<StorylineRec>(
-        { id: l.id, name: name.reg, colour: mergeReg(l.colour, r.colour), order: mergeReg(l.order, r.order), bin: mergeReg(l.bin, r.bin) },
+        { id: l.id, name: name.reg, colour: mergeReg(l.colour, r.colour), order: mergeReg(l.order, r.order), bin: mergeBin(l.bin, r.bin) },
         mergeExtra(l.extra, r.extra),
       ),
     };
@@ -84,7 +101,7 @@ export function mergePlotRecord(local: PlotRecord, remote: PlotRecord): { merged
         home: mergeReg(l.home, r.home),
         scene: mergeReg(l.scene, r.scene),
         into: mergeReg(l.into, r.into),
-        bin: mergeReg(l.bin, r.bin),
+        bin: mergeBin(l.bin, r.bin),
       },
       mergeExtra(l.extra, r.extra),
     );

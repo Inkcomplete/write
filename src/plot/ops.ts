@@ -5,7 +5,7 @@
 // over: an item that has one is 'not-found'. Only the items a change touches are written, so two
 // devices changing different items never meet in one file (src/plot/types.ts).
 import { setReg } from '../world/registers';
-import { isRemoved, plotFromRecords, stampsOf, type Plot, type PlotRecords } from './model';
+import { isRemoved, plotFromRecords, removalSeen, type Plot, type PlotRecords } from './model';
 import { newColumn, newHappening, newStoryline, oneLine } from './records';
 import { setText } from './textReg';
 import { MAX_HAPPENING_TEXT, MAX_HAPPENING_TITLE, MAX_PLOT_NAME, STORYLINE_COLOURS } from './types';
@@ -106,7 +106,7 @@ function checkText(text: string, now?: string): string {
   return v;
 }
 
-const removed = <T extends PlotRecord>(r: T, at: Date): T => ({ ...r, value: { ...r.value, bin: setReg(r.value.bin, { gone: true, seen: stampsOf(r) }, at) } }) as T;
+const removed = <T extends PlotRecord>(r: T, at: Date): T => ({ ...r, value: { ...r.value, bin: setReg(r.value.bin, { gone: true, seen: removalSeen(r) }, at) } }) as T;
 const col = (value: ColumnRec): PlotRecord => ({ kind: 'column', value });
 const line = (value: StorylineRec): PlotRecord => ({ kind: 'storyline', value });
 const hap = (value: HappeningRec): PlotRecord => ({ kind: 'happening', value });

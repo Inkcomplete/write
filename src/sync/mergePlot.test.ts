@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setReg } from '../world/registers';
-import { isRemoved, stampsOf } from '../plot/model';
+import { isRemoved, removalSeen } from '../plot/model';
 import { newColumn, newHappening, newStoryline, serializePlotRecord } from '../plot/records';
 import { setText } from '../plot/textReg';
 import type { HappeningRec, PlotRecord, StorylineRec } from '../plot/types';
@@ -14,7 +14,7 @@ const H = 'h00000000001';
 
 const line = (v: StorylineRec): PlotRecord => ({ kind: 'storyline', value: v });
 const hap = (v: HappeningRec): PlotRecord => ({ kind: 'happening', value: v });
-const remove = <R extends PlotRecord>(r: R, m: number): R => ({ ...r, value: { ...r.value, bin: setReg(r.value.bin, { gone: true, seen: stampsOf(r) }, at(m)) } }) as R;
+const remove = <R extends PlotRecord>(r: R, m: number): R => ({ ...r, value: { ...r.value, bin: setReg(r.value.bin, { gone: true, seen: removalSeen(r) }, at(m)) } }) as R;
 const same = (a: PlotRecord, b: PlotRecord) => serializePlotRecord(a) === serializePlotRecord(b);
 
 const baseLine = newStoryline(S, 'Mira', 'teal', 1, at(0));
@@ -78,11 +78,49 @@ describe('mergePlotRecord', () => {
   it('a column and a happening come back too', () => {
     const c = newColumn(C, 'Opening', 1, at(0));
     const gone = remove({ kind: 'column', value: c } as PlotRecord, 5);
-    const moved = { kind: 'column', value: { ...c, order: setReg(c.order, 3, at(4)) } } as PlotRecord;
-    expect(mergePlotRecord(gone, moved).clashes).toEqual(['Column “Opening” was removed on this device but changed on the other, so it was kept.']);
+    const moved = { kind: 'column', value: { ...c, name: setText(c.name, 'Opening act', at(4)) } } as PlotRecord;
+    expect(mergePlotRecord(gone, moved).clashes).toEqual(['Column “Opening act” was removed on this device but changed on the other, so it was kept.']);
     const hGone = remove(hap(baseHap), 5);
     const hMoved = hap({ ...baseHap, on: { ...baseHap.on, [T]: { v: true, at: at(4).toISOString() } } });
     expect(mergePlotRecord(hMoved, hGone).clashes).toEqual(['The happening “Leaves home” was removed on the other device but changed on this one, so it was kept.']);
+  });
+
+  it('removed on both devices, one of them after an edit: stays removed, nothing said (whichever side)', () => {
+    const renamedThenGone = remove(hap({ ...baseHap, title: setText(baseHap.title, 'Leaves home at last', at(3)) }), 4);
+    const goneThere = remove(hap(baseHap), 6);
+    for (const [l, r] of [[renamedThenGone, goneThere], [goneThere, renamedThenGone]]) {
+      const { merged, clashes } = mergePlotRecord(l!, r!);
+      expect(isRemoved(merged)).toBe(true);
+      expect(clashes).toEqual([]);
+    }
+    expect(same(mergePlotRecord(renamedThenGone, goneThere).merged, mergePlotRecord(goneThere, renamedThenGone).merged)).toBe(true);
+    const c = newColumn(C, 'Opening', 1, at(0));
+    const colA = remove({ kind: 'column', value: { ...c, name: setText(c.name, 'Prologue', at(2)) } } as PlotRecord, 3);
+    const colB = remove({ kind: 'column', value: c } as PlotRecord, 7);
+    expect(isRemoved(mergePlotRecord(colA, colB).merged)).toBe(true);
+    expect(mergePlotRecord(colB, colA).clashes).toEqual([]);
+    const lineA = remove(line({ ...baseLine, colour: setReg(baseLine.colour, 'red', at(2)) }), 3);
+    expect(isRemoved(mergePlotRecord(remove(line(baseLine), 9), lineA).merged)).toBe(true);
+  });
+
+  it('a removed happening whose place in its cell was renumbered on the other device stays removed, nothing said', () => {
+    const gone = remove(hap(baseHap), 5);
+    const renumbered = hap({ ...baseHap, cell: setReg(baseHap.cell, { column: C, rank: 3 }, at(6)) });
+    const { merged, clashes } = mergePlotRecord(gone, renumbered);
+    expect(isRemoved(merged)).toBe(true);
+    expect(clashes).toEqual([]);
+    // Moved to another column is a change: it comes back.
+    const moved = hap({ ...baseHap, cell: setReg(baseHap.cell, { column: 'c00000000002', rank: 1 }, at(6)) });
+    expect(isRemoved(mergePlotRecord(gone, moved).merged)).toBe(false);
+  });
+
+  it('a removed column or storyline whose order was renumbered on the other device stays removed', () => {
+    const c = newColumn(C, 'Opening', 1, at(0));
+    const gone = remove({ kind: 'column', value: c } as PlotRecord, 5);
+    const reordered = { kind: 'column', value: { ...c, order: setReg(c.order, 3, at(6)) } } as PlotRecord;
+    expect(isRemoved(mergePlotRecord(gone, reordered).merged)).toBe(true);
+    expect(mergePlotRecord(reordered, gone).clashes).toEqual([]);
+    expect(isRemoved(mergePlotRecord(remove(line(baseLine), 5), line({ ...baseLine, order: setReg(baseLine.order, 4, at(6)) })).merged)).toBe(true);
   });
 
   it('memberships merge per storyline', () => {
