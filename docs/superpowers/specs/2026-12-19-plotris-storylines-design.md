@@ -69,8 +69,9 @@ untouched, and sync keeps merging it as before.
 When a book that has plot lines in `project.json` and no storyline board yet is opened in Plotris:
 
 - each plot line becomes a storyline with the same id and title, in the same order;
-- each cell note becomes a happening on that storyline, titled by the note's first line (cut at 200
-  characters), with the whole note as its text, linked to the scene it was on;
+- each cell note becomes a happening on that storyline, linked to the scene it was on: a note of one
+  line of at most 200 characters becomes the title alone, with no text; any other note is titled by
+  its first line (cut at 200 characters), with the whole note as its text (decision 41);
 - columns are one per chapter (top-level folder) that holds such a scene, in binder order, titled by
   the chapter; scenes outside any chapter go to a last column "Other";
 - within a cell, happenings are in binder order of their scenes.

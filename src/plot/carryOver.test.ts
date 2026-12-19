@@ -83,6 +83,18 @@ describe('carryOverFiles', () => {
     expect(plot.happenings.size).toBe(4);
   });
 
+  it('a one-line note of up to 200 characters becomes the title alone; a longer or several-line note is also the text', () => {
+    const at = (cells: Record<string, string>) => buildPlot(carryOverFiles({ ...book(), cells }, index));
+    const one = at({ [cellKey('scene0000001', DEBT)]: '  Debt is named.  ' }).happenings.get(carriedHappeningId('scene0000001', DEBT))!;
+    expect(one).toMatchObject({ title: 'Debt is named.', text: '' });
+    const full = 'x'.repeat(200);
+    expect(at({ [cellKey('scene0000001', DEBT)]: full }).happenings.get(carriedHappeningId('scene0000001', DEBT))).toMatchObject({ title: full, text: '' });
+    const long = 'y'.repeat(201);
+    expect(at({ [cellKey('scene0000001', DEBT)]: long }).happenings.get(carriedHappeningId('scene0000001', DEBT))).toMatchObject({ title: 'y'.repeat(200), text: long });
+    const two = 'Father signs.\nIn red ink.';
+    expect(at({ [cellKey('scene0000001', DEBT)]: two }).happenings.get(carriedHappeningId('scene0000001', DEBT))).toMatchObject({ title: 'Father signs.', text: two });
+  });
+
   it('a book with plot lines and no notes gets its storylines and no columns; one with no plot lines gets nothing', () => {
     const files = carryOverFiles({ ...book(), cells: {} }, index);
     expect(buildPlot(files).storylines).toHaveLength(2);

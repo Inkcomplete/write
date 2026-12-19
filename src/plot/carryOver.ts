@@ -1,8 +1,9 @@
 // Carrying the old plot grid over to the storyline board (spec, Carrying the old grid over), once,
 // when a book with plot lines and no board is opened in Plotris:
 // - each plot line becomes a storyline with the same id and title, in the same order;
-// - each cell note the grid showed becomes a happening on that storyline, titled by the note's
-//   first line (cut at 200 characters), with the whole note as its text, linked to its scene;
+// - each cell note the grid showed becomes a happening on that storyline, linked to its scene: a
+//   note of one line of at most 200 characters is its title alone, with no text; any other note is
+//   titled by its first line (cut at 200 characters), with the whole note as its text;
 // - columns are one per chapter (top-level folder) that holds such a scene, in binder order, titled
 //   by the chapter; scenes outside any chapter go to a last column "Other";
 // - within a cell, happenings are in binder order of their scenes.
@@ -82,6 +83,11 @@ function titleOf(note: string): string {
   return oneLine(first.trim(), MAX_HAPPENING_TITLE).trimEnd();
 }
 
+/** The happening's text: none when the title holds the whole note (one line of at most 200 characters), else the whole note. */
+function textOf(note: string): string {
+  return titleOf(note) === note.trim() ? '' : note;
+}
+
 /**
  * The board's files for a book's old plot grid: its storylines, columns and happenings, in path
  * order. None for a book with no plot lines. Cells the grid did not show (a scene in the trash or
@@ -114,7 +120,7 @@ export function carryOverFiles(manifest: Pick<Manifest, 'binder' | 'plotLines' |
       const id = carriedHappeningId(row.sceneId, line.id);
       const h = newHappening(
         id,
-        { title: titleOf(note), text: note, column: carriedColumnId(chapter?.id ?? null), rank: rank + 1, storylines: [storylineIdFor(line.id)], scene: row.sceneId },
+        { title: titleOf(note), text: textOf(note), column: carriedColumnId(chapter?.id ?? null), rank: rank + 1, storylines: [storylineIdFor(line.id)], scene: row.sceneId },
         at,
       );
       files.push({ path: happeningPath(id), text: serializePlotRecord({ kind: 'happening', value: h }) });
