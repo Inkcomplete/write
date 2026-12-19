@@ -341,4 +341,17 @@ test.describe('in a narrow window', () => {
     );
     expect(split).toEqual([]);
   });
+
+  test('a long unbroken title said on the status line does not widen the page', async ({ page }) => {
+    await book(page, 'Narrow');
+    await openPlotris(page);
+    await addColumn(page, 'Opening');
+    await addStoryline(page, 'Mira');
+    const long = 'Aaaa'.repeat(40);
+    await page.getByRole('button', { name: 'Add a happening to “Mira” in “Opening”' }).click();
+    await page.keyboard.type(long);
+    await page.keyboard.press('Enter');
+    await expect(status(page)).toContainText(long);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(380);
+  });
 });
