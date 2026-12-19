@@ -4,6 +4,9 @@ import type { BookShape } from './place';
 import type { NoteTarget, TextAnchor } from './types';
 import type { BinderNode } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
+import { cellKey } from '../project/manifest';
+import { buildPlot } from '../plot/model';
+import { carriedHappeningId, carryOverFiles, storylineIdFor } from '../plot/carryOver';
 
 const row = (id: string, title: string, page: 'text' | 'note' = 'text'): SceneIndexEntry => ({
   id,
@@ -193,5 +196,40 @@ describe('placeOf', () => {
       sentence: 'The plot grid cell this note was on is hidden while its scene is a sketchpad.',
     });
     expect(place({ kind: 'cell', scene: 'ideas', line: 'gone' })).toEqual(removed);
+  });
+});
+
+describe('notes and the storyline board (Plotris storylines)', () => {
+  // The fixture's plot line "Debt" (id `debt`, not an app id) and its cell on `ferry`, carried over to a board.
+  const files = carryOverFiles({ binder, plotLines: [{ id: 'debt', title: 'Debt' }], cells: { [cellKey('ferry', 'debt')]: 'Owes the ferryman.' } }, book.index);
+  const plot = buildPlot(files);
+  const withBoard: BookShape = { ...book, plot };
+  const S = storylineIdFor('debt');
+  const H = carriedHappeningId('ferry', 'debt');
+
+  it('without a board, every target reads as before', () => {
+    expect(placeOf({ target: { kind: 'plotline', id: 'debt' } }, { ...book, plot: buildPlot([]) })).toEqual({ state: 'live' });
+    expect(describeTarget({ kind: 'cell', scene: 'ferry', line: 'debt' }, { ...book, plot: null })).toBe('On the plot grid: Debt, scene 2.2 Night ferry');
+  });
+
+  it('a note on the old plot line shows on the storyline; one on the old cell on the happening made from it', () => {
+    expect(placeOf({ target: { kind: 'plotline', id: 'debt' } }, withBoard)).toEqual({ state: 'live' });
+    expect(describeTarget({ kind: 'plotline', id: 'debt' }, withBoard)).toBe('On the storyline “Debt”');
+    expect(onText({ kind: 'plotline', id: 'debt' }, withBoard)).toBe('Debt');
+    expect(placeOf({ target: { kind: 'cell', scene: 'ferry', line: 'debt' } }, withBoard)).toEqual({ state: 'live' });
+    expect(describeTarget({ kind: 'cell', scene: 'ferry', line: 'debt' }, withBoard)).toBe('On the happening “Owes the ferryman.”');
+    expect(onText({ kind: 'cell', scene: 'ferry', line: 'debt' }, withBoard)).toBe('Owes the ferryman.');
+  });
+
+  it('a new note on a happening', () => {
+    const t = { kind: 'plotline' as const, id: S, happening: H };
+    expect(placeOf({ target: t }, withBoard)).toEqual({ state: 'live' });
+    expect(describeTarget(t, withBoard)).toBe('On the happening “Owes the ferryman.”');
+  });
+
+  it('a storyline or happening not on the board', () => {
+    expect(placeOf({ target: { kind: 'plotline', id: 'gone' } }, withBoard)).toEqual({ state: 'gone', sentence: 'The storyline this note was on is not on the storyline board.' });
+    expect(placeOf({ target: { kind: 'cell', scene: 'squall', line: 'debt' } }, withBoard)).toEqual({ state: 'gone', sentence: 'The happening this note was on is not on the storyline board.' });
+    expect(describeTarget({ kind: 'cell', scene: 'squall', line: 'debt' }, withBoard)).toBe('On a happening of the storyline board');
   });
 });

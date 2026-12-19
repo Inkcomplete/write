@@ -20,7 +20,12 @@ export type NoteTarget =
   | { kind: 'folder'; id: string }
   | { kind: 'entry'; id: string; anchor?: TextAnchor }
   | { kind: 'cell'; scene: string; line: string }
-  | { kind: 'plotline'; id: string };
+  /**
+   * A plot line of the old grid, which is a storyline of the board (same id); with `happening`, a
+   * happening of the board (src/plot/notes.ts). An older build does not read `happening` and shows
+   * the note on the plot line.
+   */
+  | { kind: 'plotline'; id: string; happening?: string };
 
 export type PostitColour = 'yellow' | 'green' | 'blue' | 'pink';
 export const POSTIT_COLOURS: readonly PostitColour[] = ['yellow', 'green', 'blue', 'pink'];

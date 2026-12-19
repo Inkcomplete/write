@@ -88,6 +88,8 @@ describe('parseNoteFile', () => {
     { kind: 'entry', id: 'b0000000000a', anchor: { quote: 'Mara’s 😀 boat', prefix: 'yes', suffix: 'null', start: 7 } },
     { kind: 'cell', scene: 'p0a7d4c2e9fz', line: 'l0000000000a' },
     { kind: 'plotline', id: 'l0000000000a' },
+    // A note on a happening of the storyline board (src/plot/notes.ts).
+    { kind: 'plotline', id: 'l0000000000a', happening: 'h0000000000a' },
   ];
 
   it.each(targets.map((t) => [t === null ? 'loose' : `${t.kind}${'anchor' in t && t.anchor ? ' with anchor' : ''}`, t]))(
@@ -157,6 +159,14 @@ describe('parseNoteFile', () => {
   it('a CRLF front matter is read', () => {
     const text = file(base()).replace(/\n/g, '\r\n') + 'Body\r\n';
     expect(parse(text)?.text).toBe('Body\r\n');
+  });
+
+  it('a happening named on a plot line target that is not text reads as the plot line alone', () => {
+    const e = parse(file(base(['target:', '  kind: plotline', '  id: l0000000000a', '  happening: 12'], 'attach')), NOTE);
+    expect(e?.target).toEqual({ kind: 'plotline', id: 'l0000000000a' });
+    // Written as a key of the target, beside the plot line: what an older build reads as the plot line.
+    const text = serializeNoteFile({ id: NOTE, kind: 'attach', note: 'n0000000000a', target: { kind: 'plotline', id: 'l0000000000a', happening: 'h0000000000a' }, on: 'x', source: 'writer', at: AT, text: '' });
+    expect(text).toContain('target:\n  kind: plotline\n  id: l0000000000a\n  happening: h0000000000a\n');
   });
 
   it('a non-integer or negative start reads as 0', () => {
