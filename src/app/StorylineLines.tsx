@@ -1,21 +1,35 @@
 // The storyline board's lines (Plotris storylines; spec "Lines"): one SVG under the cards, a path per
 // storyline between each two of its happenings, in its colour (src/app/storylineRoutes.ts). The
 // lines are decoration only: hidden from screen readers, never clicked; each card names its
-// storylines in words. Measured again whenever the board's layout changes.
+// storylines in words. Measured again when the plot changes or the board's layout changes size
+// (several changes in one frame are measured once).
 import { useLayoutEffect, useRef, useState } from 'react';
-import { storylineRoutes, type CardBox, type StorylinePath } from './storylineRoutes';
+import { storylineRoutes, type BoardGrid, type CardBox, type StorylinePath } from './storylineRoutes';
 import type { Plot } from '../plot/model';
 
-/** Each card's box in the board's own coordinates (its scroll area's content). */
-function measure(area: HTMLElement): Map<string, CardBox> {
+/** Each card's box, and the table's columns and rows, in the board's own coordinates (its scroll area's content). */
+function measure(area: HTMLElement): { boxes: Map<string, CardBox>; grid: BoardGrid } {
   const origin = area.getBoundingClientRect();
+  const dx = area.scrollLeft - origin.left;
+  const dy = area.scrollTop - origin.top;
   const boxes = new Map<string, CardBox>();
   for (const el of area.querySelectorAll<HTMLElement>('[data-happening]')) {
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) continue;
-    boxes.set(el.dataset.happening!, { x: r.left - origin.left + area.scrollLeft, y: r.top - origin.top + area.scrollTop, w: r.width, h: r.height });
+    boxes.set(el.dataset.happening!, { x: r.left + dx, y: r.top + dy, w: r.width, h: r.height });
   }
-  return boxes;
+  // A column heading is sticky only upwards and a row heading only sideways, so their other edges hold.
+  const columns = new Map<string, { left: number; right: number }>();
+  for (const el of area.querySelectorAll<HTMLElement>('th[data-column]')) {
+    const r = el.getBoundingClientRect();
+    columns.set(el.dataset.column!, { left: r.left + dx, right: r.right + dx });
+  }
+  const rows = new Map<string, { top: number; bottom: number }>();
+  for (const el of area.querySelectorAll<HTMLElement>('th[data-storyline]')) {
+    const r = el.getBoundingClientRect();
+    rows.set(el.dataset.storyline!, { top: r.top + dy, bottom: r.bottom + dy });
+  }
+  return { boxes, grid: { columns, rows } };
 }
 
 /**
@@ -31,26 +45,37 @@ export default function StorylineLines({ plot }: { plot: Plot }) {
     const el = svg.current?.parentElement;
     if (!el) return;
     const redraw = () => {
-      const paths = storylineRoutes(plot, measure(el));
+      const { boxes, grid } = measure(el);
+      const paths = storylineRoutes(plot, boxes, grid);
       const w = el.scrollWidth;
       const h = el.scrollHeight;
       const sig = `${w}x${h}|${paths.map((p) => `${p.key}=${p.d}`).join(';')}`;
       setDrawn((had) => (had.sig === sig ? had : { paths, w, h, sig }));
     };
     redraw();
-    const table = el.querySelector('table');
-    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(redraw) : null;
+    // A card growing or a column narrowing changes the layout without a new plot: measured again, once a frame.
+    let frame = 0;
+    const later = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        redraw();
+      });
+    };
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(later) : null;
     if (watch) {
       watch.observe(el);
+      const table = el.querySelector('table');
       if (table) watch.observe(table);
       for (const card of el.querySelectorAll('[data-happening]')) watch.observe(card);
     }
-    window.addEventListener('resize', redraw);
+    window.addEventListener('resize', later);
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       watch?.disconnect();
-      window.removeEventListener('resize', redraw);
+      window.removeEventListener('resize', later);
     };
-  });
+  }, [plot]);
 
   return (
     <svg ref={svg} className="sl-lines" aria-hidden="true" focusable="false" width={drawn.w} height={drawn.h}>
