@@ -122,7 +122,7 @@ describe('typing p l o t r i s', () => {
     const user = userEvent.setup();
     openApp(`#/p/${sp}/plot`);
     await screen.findByRole('heading', { name: 'Plotris storylines', level: 2 });
-    screen.getByRole('button', { name: 'Add storyline' }).focus();
+    (await screen.findByRole('button', { name: 'Add storyline' })).focus();
     await user.keyboard('plotris');
     expect(await game()).toBeVisible();
   });
