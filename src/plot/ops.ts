@@ -5,7 +5,7 @@
 // over: an item that has one is 'not-found'. Only the items a change touches are written, so two
 // devices changing different items never meet in one file (src/plot/types.ts).
 import { setReg } from '../world/registers';
-import { boardCellKey, isRemoved, plotFromRecords, removalSeen, ticked, type Plot, type PlotRecords } from './model';
+import { boardCellKey, isRemoved, plotFromRecords, removalSeen, type Plot, type PlotRecords } from './model';
 import { isPlotRef, newColumn, newHappening, newStoryline, oneLine } from './records';
 import { setText } from './textReg';
 import { MAX_HAPPENING_TEXT, MAX_HAPPENING_TITLE, MAX_PLOT_NAME, STORYLINE_COLOURS } from './types';
@@ -256,7 +256,7 @@ export function moveStoryline(rec: PlotRecords, id: string, index: number, now: 
 /** What removing a storyline would do, for its dialog: how many happenings go with it, and how many stay on another storyline. */
 export function storylineRemoval(plot: Plot, id: string): { goWith: number; stay: number } {
   const on = [...plot.happenings.values()].filter((h) => h.storylines.includes(id));
-  const goWith = on.filter((h) => h.storylines.length === 1).length;
+  const goWith = on.filter((h) => h.storylines.length === 1 && !plot.unreadStorylines.has(h.id)).length;
   return { goWith, stay: on.length - goWith };
 }
 
@@ -278,7 +278,7 @@ export function removeStoryline(rec: PlotRecords, id: string, now: Date): PlotCh
     if (!view.storylines.includes(id)) continue;
     const h = rec.happenings.get(view.id)!;
     // Storylines it is on that cannot be read here (or are not here yet) count as other storylines.
-    const unseen = ticked(h).filter((x) => !rec.storylines.has(x));
+    const unseen = plot.unreadStorylines.get(h.id) ?? [];
     if (view.storylines.length === 1 && unseen.length === 0) {
       writes.push(removed(hap(h), now));
       gone++;
@@ -353,10 +353,11 @@ export function moveHappening(rec: PlotRecords, id: string, to: { columnId: stri
   const view = plot.happenings.get(id);
   let next = h;
   if (!view) {
-    // A waiting happening onto the board: as a move to another row, off its home row onto this one;
-    // its other storylines stay.
+    // A waiting happening onto the board: as a move to another row, off its home row (when that row
+    // can be read here) onto this one; its other storylines stay.
     const on = { ...h.on, [to.storylineId]: setReg(h.on[to.storylineId] ?? { v: false, at: now.toISOString() }, true, now) };
-    if (h.home.v && h.home.v !== to.storylineId && on[h.home.v]) on[h.home.v] = setReg(on[h.home.v]!, false, now);
+    // A home that cannot be read here keeps the happening (it is not drawn there to be taken off).
+    if (h.home.v && h.home.v !== to.storylineId && on[h.home.v] && rec.storylines.has(h.home.v)) on[h.home.v] = setReg(on[h.home.v]!, false, now);
     next = { ...h, on, home: setReg(h.home, to.storylineId, now) };
   } else if (to.storylineId !== view.home) {
     const on = { ...h.on };

@@ -90,6 +90,11 @@ export interface Plot {
   /** Records that could not be read; records a later version wrote. */
   unreadable: number;
   newer: number;
+  /**
+   * For a shown happening also on storylines that cannot be read here (or are not here yet): those
+   * ids. Such a happening counts them as other storylines (it stays when a shown one is removed).
+   */
+  unreadStorylines: Map<string, string[]>;
   /** The happenings in each cell of their home row, in order, keyed by boardCellKey (storyline, column). */
   cells: Map<string, string[]>;
 }
@@ -199,6 +204,7 @@ export function plotFromRecords(rec: PlotRecords): Plot {
   const row = new Map(storylines.map((s, i) => [s.id, i]));
 
   const happenings = new Map<string, PlotHappening>();
+  const unreadStorylines = new Map<string, string[]>();
   const cells = new Map<string, string[]>();
   for (const h of placed) {
     const lines = ticked(h).filter((s) => row.has(s)).sort((a, b) => row.get(a)! - row.get(b)!);
@@ -214,6 +220,8 @@ export function plotFromRecords(rec: PlotRecords): Plot {
       sceneId: h.scene.v,
     };
     happenings.set(h.id, view);
+    const unread = ticked(h).filter((s) => !rec.storylines.has(s));
+    if (unread.length) unreadStorylines.set(h.id, unread);
     const key = boardCellKey(home, view.columnId);
     const ids = cells.get(key);
     if (ids) ids.push(h.id);
@@ -232,7 +240,7 @@ export function plotFromRecords(rec: PlotRecords): Plot {
   const removedStorylines = new Map<string, string>();
   for (const s of rec.storylines.values()) if (!row.has(s.id)) removedStorylines.set(s.id, s.name.v);
 
-  return { exists: rec.exists, columns, storylines, happenings, waiting, mergedInto, removedTitles, removedStorylines, unreadable: rec.unreadable, newer: rec.newer, cells };
+  return { exists: rec.exists, columns, storylines, happenings, waiting, mergedInto, removedTitles, removedStorylines, unreadable: rec.unreadable, newer: rec.newer, cells, unreadStorylines };
 }
 
 /** The board built from the book's files under plot/ (others are ignored). Never throws. */

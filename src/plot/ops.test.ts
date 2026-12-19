@@ -253,6 +253,16 @@ describe('happenings', () => {
     expect(b.plot.happenings.get(h)!.sceneId).toBeNull();
   });
 
+  it('moving a waiting happening keeps it on a storyline that cannot be read', () => {
+    const { b, c1, c2, mira, tov } = spec();
+    const h = add(b, c1, tov, 'T');
+    b.files.set(storylinePath(tov), '{ damaged');
+    expect(b.plot.waiting.map((w) => w.id)).toEqual([h]);
+    b.run((r, t) => moveHappening(r, h, { columnId: c2, storylineId: mira }, t));
+    expect(b.rec.happenings.get(h)!.on[tov]!.v).toBe(true);
+    expect(b.plot.happenings.get(h)!.storylines).toEqual([mira]);
+  });
+
   it('a scene id the file could not hold is refused; a text keeps its indentation', () => {
     const { b, c1, mira } = spec();
     const h = add(b, c1, mira, 'A', { text: '\n\n    Indented, as written.\n  ' });
@@ -287,6 +297,7 @@ describe('happenings', () => {
     const w = b.run((r, t) => addStoryline(r, { name: 'Wren' }, t, nextId));
     b.run((r, t) => setStorylines(r, h, [w], t));
     expect(b.rec.happenings.get(h)!.on[tov]!.v).toBe(true);
+    expect(storylineRemoval(b.plot, w)).toEqual({ goWith: 0, stay: 1 });
     expect(b.run((r, t) => removeStoryline(r, w, t))).toEqual({ removed: 0, stayed: 1 });
     expect(b.plot.waiting.map((x) => [x.id, x.storylines])).toEqual([[h, [tov]]]);
   });
