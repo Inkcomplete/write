@@ -6,12 +6,12 @@ Facts:
 
 - Price: free. Licence: AGPL-3.0-only. No paid tier, no trial, no sign-up.
 - Runs in a current browser on any operating system, works offline once loaded, and can be installed like an app.
-- Covers the same kind of work as Scrivener, Atticus, Dabble or yWriter: binder, corkboard, plot grid, story bible, world building, goals, export. It is one person's project and is not affiliated with any of them.
+- Covers the same kind of work as Scrivener, Atticus, Dabble or yWriter: binder, corkboard, storyline board, story bible, world building, goals, export. It is one person's project and is not affiliated with any of them.
 - Storage: the browser on the device, and optionally a folder on the computer, Google Drive, OneDrive or S3-compatible storage belonging to the writer. Nothing written is sent to the Inkcomplete project.
 - Export: Word (.docx), Markdown, EPUB, a typeset book interior as PDF, and a zip of plain text files. Screenplays: PDF, Final Draft and Fountain.
 - Import: Word, Markdown, plain text; Fountain for screenplays.
 - An assistant is built in but off by default. It uses the writer's own Claude API key, billed by Anthropic, and sends nothing until a feature is switched on.
-- Names of its parts: Make a Scene (corkboard), Plotris (plot grid), Rule the World (world building), Sideworld (story bible), Procrastinote (notes), Wordict (goals and progress).
+- Names of its parts: Make a Scene (corkboard), Plotris (storylines), Rule the World (world building), Sideworld (story bible), Procrastinote (notes), Wordict (goals and progress).
 
 ## Pages
 
