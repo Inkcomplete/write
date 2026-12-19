@@ -1,5 +1,5 @@
-// Plotris, the game (the easter egg), end to end: opened by a double-click on “Plotris” in the plot
-// grid's heading, played by keys, paused, closed with Escape; its time added to today's promise
+// Plotris, the game (the easter egg), end to end: opened by a double-click on “Plotris” in the storyline
+// board's heading, played by keys, paused, closed with Escape; its time added to today's promise
 // and shown on the promise chip; a screenplay; a 360 px phone. Nothing leaves the app and nothing
 // is written to the book.
 //
@@ -12,10 +12,10 @@ test.use({ timezoneId: 'Europe/London' });
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Plotris, the game' });
 const board = (page: Page) => dialog(page).getByRole('img', { name: 'Game board' });
-const heading = (page: Page) => page.getByRole('heading', { name: 'Plotris plot grid', level: 2 });
+const heading = (page: Page) => page.getByRole('heading', { name: 'Plotris storylines', level: 2 });
 
-async function toPlotGrid(page: Page) {
-  await page.getByRole('link', { name: 'Plotris plot grid' }).first().click();
+async function toStorylines(page: Page) {
+  await page.getByRole('link', { name: 'Plotris storylines' }).first().click();
   await expect(heading(page)).toBeVisible();
 }
 
@@ -33,7 +33,7 @@ const cardPlaces = (page: Page) =>
 test('a novel: double-click opens it, keys move and drop, P pauses, Escape closes and focus is back in the page; nothing leaves the app or the device', async ({ page }) => {
   const away = awayRequests(page);
   await newBook(page, 'The Salt Road');
-  await toPlotGrid(page);
+  await toStorylines(page);
   const before = await storedFiles(page);
 
   await openGame(page);
@@ -77,8 +77,8 @@ test('a novel: double-click opens it, keys move and drop, P pauses, Escape close
 
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
-  // Focus is back in the plot grid view (its heading), not lost on the page.
-  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.plot-grid'))).toBe(true);
+  // Focus is back in the storyline board view (its heading), not lost on the page.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.storyline-board'))).toBe(true);
   await expect(heading(page)).toBeFocused();
 
   // Nothing of the game was written to the book.
@@ -101,7 +101,7 @@ test('with an open promise the game’s time shows on the chip as (Plotris: +0:0
   await expect(promise).toBeHidden();
   await page.clock.pauseAt(new Date('2026-12-08T10:30:00Z'));
 
-  await toPlotGrid(page);
+  await toStorylines(page);
   await heading(page).getByText('Plotris', { exact: true }).dblclick();
   await page.mouse.move(0, 0);
   // The game is loaded when opened, and React shows it on a timer of its own: the stopped clock is
@@ -137,11 +137,11 @@ test('with an open promise the game’s time shows on the chip as (Plotris: +0:0
 
 test('a screenplay: the same double-click opens it, and typing p l o t r i s in the view does too', async ({ page }) => {
   await newBook(page, 'Night Shift', 'screenplay');
-  await toPlotGrid(page);
+  await toStorylines(page);
   await openGame(page);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
-  await page.getByRole('button', { name: 'Add plot line' }).focus();
+  await page.getByRole('button', { name: 'Add storyline' }).focus();
   await page.keyboard.type('plotris');
   await expect(dialog(page)).toBeVisible();
 });
@@ -149,7 +149,7 @@ test('a screenplay: the same double-click opens it, and typing p l o t r i s in 
 test('a 360 px phone shows the whole board and the buttons, with no sideways scroll', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await newBook(page, 'Small Screen');
-  await toPlotGrid(page);
+  await toStorylines(page);
   await openGame(page);
   await dialog(page).getByRole('button', { name: 'Start' }).click();
   await expect(board(page)).toBeVisible();

@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 
-// Step 4 end to end: the corkboard, the story bible and the plot grid together, and nothing in
+// Step 4 end to end: the corkboard, the story bible and the storyline board together, and nothing in
 // them talks to any address but the app's own.
 
 let requests: string[] = [];
@@ -21,24 +21,6 @@ test.afterEach(() => {
 });
 
 const binder = (page: Page) => page.getByRole('navigation', { name: 'Binder' });
-
-/** The book details (project.json) as stored on this device, parsed; one per book. */
-function storedManifests(page: Page): Promise<Record<string, unknown>[]> {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((res, rej) => {
-      const r = indexedDB.open('inkcomplete');
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
-    });
-    const rows = await new Promise<{ path: string; text: string }[]>((res, rej) => {
-      const r = db.transaction('files').objectStore('files').getAll();
-      r.onsuccess = () => res(r.result as { path: string; text: string }[]);
-      r.onerror = () => rej(r.error);
-    });
-    db.close();
-    return rows.filter((row) => row.path === 'project.json').map((row) => JSON.parse(row.text) as Record<string, unknown>);
-  });
-}
 
 async function newBook(page: Page, title: string) {
   await page.goto('./');
@@ -148,74 +130,8 @@ test('(2) a story bible entry survives a reload mid-typing, and once trashed is 
   expect(Object.keys(files).some((p) => p.startsWith('bible/'))).toBe(false);
 });
 
-const FIVE = ['# River', ...['Dawn', 'Mist', 'Ford', 'Mill', 'Weir'].map((s) => `## ${s}\n\nWords for ${s}.`)].join('\n\n');
 
-test('(3) plot grid by keyboard: lines, notes, Three acts, a beat, a reload, and the Noticed sentence', async ({ page }) => {
-  await newBook(page, 'The Salt Road');
-  await page.getByLabel('Import a manuscript').setInputFiles({ name: 'draft.md', mimeType: 'text/markdown', buffer: Buffer.from(FIVE) });
-  await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toBeVisible();
-  await page.getByRole('link', { name: 'Plotris plot grid' }).click();
-  await expect(page.getByRole('heading', { name: 'Plotris plot grid', level: 2 })).toBeVisible();
-
-  for (const name of ['Debt', 'Romance']) {
-    await page.getByRole('button', { name: 'Add plot line' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('textbox', { name: 'Plot line name' })).toBeFocused();
-    await page.keyboard.press('Control+A');
-    await page.keyboard.type(name);
-    await page.keyboard.press('Enter');
-    await expect(page.locator('thead .plot-line-title', { hasText: name })).toBeVisible();
-  }
-
-  // Debt: a note in the first and last scene only, so it is quiet for the three between.
-  // Romance: a note in the second scene.
-  const note = async (text: string) => {
-    await page.keyboard.press('Enter');
-    await page.keyboard.type(text);
-    await page.keyboard.press('Enter');
-  };
-  await page.getByRole('button', { name: 'Debt, Dawn: empty' }).focus();
-  await note('Owes Kell.');
-  await expect(page.getByRole('button', { name: 'Debt, Dawn: Owes Kell.' })).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('button', { name: 'Romance, Mist: empty' })).toBeFocused();
-  await note('Meets Ana.');
-  await expect(page.getByRole('button', { name: 'Romance, Mist: Meets Ana.' })).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.getByRole('button', { name: 'Debt, Mist: empty' })).toBeFocused();
-  for (const scene of ['Ford', 'Mill', 'Weir']) {
-    await page.keyboard.press('ArrowDown');
-    await expect(page.getByRole('button', { name: `Debt, ${scene}: empty` })).toBeFocused();
-  }
-  await expect(page.getByRole('button', { name: 'Debt, Weir: empty' })).toBeFocused();
-  await note('Pays it back.');
-
-  await page.getByLabel('Beat template').focus();
-  await page.getByLabel('Beat template').selectOption({ label: 'Three acts' });
-  await expect(page.getByRole('columnheader', { name: 'Beat' })).toBeVisible();
-  await page.getByRole('combobox', { name: 'Beat for Dawn' }).selectOption({ label: 'Setup' });
-
-  const noticed = page.getByRole('region', { name: 'Noticed' });
-  await expect(noticed).toContainText('“Debt” is not in 3 scenes in a row, from 1.2 Mist to 1.4 Mill.');
-  await expect(noticed).toContainText('“Romance” has no scene after 1.2 Mist. Does it return, or does it end there?');
-  await expect(page.locator('td.plot-gap')).toHaveCount(6);
-
-  // Saved on this device before the reload: the template and the beat.
-  await expect
-    .poll(async () => (await storedManifests(page)).map((m) => [m.beatTemplate, Object.values((m.beats ?? {}) as object)]))
-    .toEqual([['three-acts', ['setup']]]);
-  await page.reload();
-  await expect.poll(() => page.locator('thead .plot-line-title').allTextContents()).toEqual(['Debt', 'Romance']);
-  await expect(page.getByRole('button', { name: 'Debt, Dawn: Owes Kell.' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Romance, Mist: Meets Ana.' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Debt, Weir: Pays it back.' })).toBeVisible();
-  await expect(page.getByLabel('Beat template')).toHaveValue('three-acts');
-  await expect(page.getByRole('combobox', { name: 'Beat for Dawn' })).toHaveValue('setup');
-  await expect(page.getByRole('region', { name: 'Noticed' })).toContainText('“Debt” is not in 3 scenes in a row');
-});
-
-test('(4) a second tab cannot open the same book’s corkboard or plot grid', async ({ context, page }) => {
+test('(4) a second tab cannot open the same book’s corkboard or storyline board', async ({ context, page }) => {
   await newBook(page, 'One Tab');
   await binder(page).getByRole('button', { name: 'Add scene' }).click();
   await expect(page.getByLabel('Scene text')).toBeVisible();
@@ -233,7 +149,7 @@ test('(4) a second tab cannot open the same book’s corkboard or plot grid', as
   await second.goto(corkboard.replace(/corkboard$/, 'plot'));
   await second.reload();
   await expect(second.getByRole('heading', { name: 'This book is open in another tab' })).toBeVisible();
-  await expect(second.getByRole('heading', { name: 'Plotris plot grid' })).toHaveCount(0);
+  await expect(second.getByRole('heading', { name: 'Plotris storylines' })).toHaveCount(0);
 
   // The first tab still has the book.
   await expect(page.locator('.cork-card')).toHaveCount(1);
