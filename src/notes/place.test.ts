@@ -104,8 +104,8 @@ describe('describeTarget (the list lines, preflight F12, F13, F34)', () => {
   });
 
   it('plot grid cells and plot lines', () => {
-    expect(describeTarget({ kind: 'cell', scene: 'ferry', line: 'debt' }, book)).toBe('On the plot grid: Debt, scene 2.2 Night ferry');
-    expect(describeTarget({ kind: 'plotline', id: 'debt' }, book)).toBe('On the plot line “Debt”');
+    expect(describeTarget({ kind: 'cell', scene: 'ferry', line: 'debt' }, book)).toBe('On the storyline “Debt” at scene 2.2 Night ferry');
+    expect(describeTarget({ kind: 'plotline', id: 'debt' }, book)).toBe('On the storyline “Debt”');
   });
 
   it('a loose note', () => {
@@ -182,18 +182,18 @@ describe('placeOf', () => {
 
   it('plot lines: live, removed', () => {
     expect(place({ kind: 'plotline', id: 'debt' })).toEqual({ state: 'live' });
-    expect(place({ kind: 'plotline', id: 'gone' })).toEqual({ state: 'gone', sentence: 'The plot line this note was on was removed.' });
+    expect(place({ kind: 'plotline', id: 'gone' })).toEqual({ state: 'gone', sentence: 'The storyline this note was on was removed.' });
   });
 
   it('plot grid cells: live; scene gone; line gone; scene trashed; scene a note page (preflight F21)', () => {
-    const removed = { state: 'gone', sentence: 'The plot grid cell this note was on is gone: its scene or plot line was removed.' };
+    const removed = { state: 'gone', sentence: 'The storyline or the scene this note was on was removed.' };
     expect(place({ kind: 'cell', scene: 'ferry', line: 'debt' })).toEqual({ state: 'live' });
     expect(place({ kind: 'cell', scene: 'nowhere', line: 'debt' })).toEqual(removed);
     expect(place({ kind: 'cell', scene: 'oldscene', line: 'debt' })).toEqual(removed);
     expect(place({ kind: 'cell', scene: 'ferry', line: 'gone' })).toEqual(removed);
     expect(place({ kind: 'cell', scene: 'ideas', line: 'debt' })).toEqual({
       state: 'gone',
-      sentence: 'The plot grid cell this note was on is hidden while its scene is a sketchpad.',
+      sentence: 'This note, on a storyline at a scene, is hidden while the scene is a sketchpad.',
     });
     expect(place({ kind: 'cell', scene: 'ideas', line: 'gone' })).toEqual(removed);
   });
@@ -209,7 +209,7 @@ describe('notes and the storyline board (Plotris storylines)', () => {
 
   it('without a board, every target reads as before', () => {
     expect(placeOf({ target: { kind: 'plotline', id: 'debt' } }, { ...book, plot: buildPlot([]) })).toEqual({ state: 'live' });
-    expect(describeTarget({ kind: 'cell', scene: 'ferry', line: 'debt' }, { ...book, plot: null })).toBe('On the plot grid: Debt, scene 2.2 Night ferry');
+    expect(describeTarget({ kind: 'cell', scene: 'ferry', line: 'debt' }, { ...book, plot: null })).toBe('On the storyline “Debt” at scene 2.2 Night ferry');
   });
 
   it('a note on the old plot line shows on the storyline; one on the old cell on the happening made from it', () => {

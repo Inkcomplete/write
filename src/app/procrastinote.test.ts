@@ -167,13 +167,13 @@ describe('groupNotes: book order (D13, F13)', () => {
     expect(items.get('ferryEarly')!.line).toBe('On “night came” in 2.2.1 Night ferry');
     expect(items.get('prologue')!.line).toBe('On scene 1 Prologue');
     expect(items.get('chapter2')!.line).toBe('On The Storm');
-    expect(items.get('cell')!.line).toBe('On the plot grid: Debt, scene 2.2.1 Night ferry');
-    expect(items.get('line')!.line).toBe('On the plot line “Debt”');
+    expect(items.get('cell')!.line).toBe('On the storyline “Debt” at scene 2.2.1 Night ferry');
+    expect(items.get('line')!.line).toBe('On the storyline “Debt”');
     expect(items.get('mara')!.line).toBe('On “grey eyes” in the story bible entry “Mara”');
     expect(items.get('loose1')).toMatchObject({ line: 'Loose note', place: { state: 'loose' } });
     expect(items.get('orphan')).toMatchObject({ line: 'Loose note', place: { state: 'gone', sentence: 'The note this reply belonged to is missing.' } });
     expect(items.get('trashedScene')).toMatchObject({ line: 'On 4 Old scene', place: { state: 'trashed', sentence: 'The scene this note was on is in the trash.' } });
-    expect(items.get('removedLine')).toMatchObject({ line: 'On Revenge', place: { state: 'gone', sentence: 'The plot line this note was on was removed.' } });
+    expect(items.get('removedLine')).toMatchObject({ line: 'On Revenge', place: { state: 'gone', sentence: 'The storyline this note was on was removed.' } });
   });
 
   it('a book with no notes and no note pages has no groups', () => {

@@ -25,7 +25,7 @@ describe('bookShapeNow', () => {
     await store.setCell(pid, sid, line.id, 'Owes the ferryman.');
     await useProject.getState().load(pid);
     expect(bookShapeNow().plot?.exists).toBe(false);
-    expect(describeTarget({ kind: 'plotline', id: line.id }, bookShapeNow())).toBe('On the plot line “Debt”');
+    expect(describeTarget({ kind: 'plotline', id: line.id }, bookShapeNow())).toBe('On the storyline “Debt”');
     await usePlot.getState().carryOver();
     expect(describeTarget({ kind: 'plotline', id: line.id }, bookShapeNow())).toBe('On the storyline “Debt”');
     expect(describeTarget({ kind: 'cell', scene: sid, line: line.id }, bookShapeNow())).toBe('On the happening “Owes the ferryman.”');

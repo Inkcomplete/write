@@ -39,9 +39,9 @@ const SCENE_GONE = gone('The scene this note was on is no longer in the book.');
 const FOLDER_GONE = gone('The chapter or section this note was on is no longer in the book.');
 const ENTRY_TRASHED: Place = { state: 'trashed', sentence: 'The story bible entry this note was on is in the trash.' };
 const ENTRY_GONE = gone('The story bible entry this note was on is no longer in the book.');
-const LINE_GONE = gone('The plot line this note was on was removed.');
-const CELL_GONE = gone('The plot grid cell this note was on is gone: its scene or plot line was removed.');
-const CELL_HIDDEN = gone('The plot grid cell this note was on is hidden while its scene is a sketchpad.');
+const LINE_GONE = gone('The storyline this note was on was removed.');
+const CELL_GONE = gone('The storyline or the scene this note was on was removed.');
+const CELL_HIDDEN = gone('This note, on a storyline at a scene, is hidden while the scene is a sketchpad.');
 const NOTE_MISSING = gone('The note this reply belonged to is missing.');
 const STORYLINE_OFF = gone('The storyline this note was on is not on the storyline board.');
 const HAPPENING_OFF = gone('The happening this note was on is not on the storyline board.');
@@ -128,7 +128,7 @@ const numbered = (s: SceneName): string => (s.number === null ? s.title : `${s.n
 /**
  * The line that says what a note is on, as the lists show it: `On scene 2.3 Night ferry`,
  * `On “the words” in 2.3 Night ferry`, `On the note page “Ideas”`, `On The Storm`, `On the story
- * bible entry “Mara”`, `On the plot grid: Debt, scene 2.3 Night ferry`, `On the plot line “Debt”`,
+ * bible entry “Mara”`, `On the storyline “Debt” at scene 2.3 Night ferry`, `On the storyline “Debt”`,
  * `Loose note`. Named from the book as it is now: for a target that has gone, show `on` instead.
  */
 export function describeTarget(target: NoteTarget | null, book: BookShape): string {
@@ -156,10 +156,10 @@ export function describeTarget(target: NoteTarget | null, book: BookShape): stri
     case 'cell': {
       const s = sceneName(target.scene, book);
       const scene = s.number === null ? `“${s.title}”` : `scene ${s.number} ${s.title}`;
-      return `On the plot grid: ${lineTitle(target.line, book)}, ${scene}`;
+      return `On the storyline “${lineTitle(target.line, book)}” at ${scene}`;
     }
     case 'plotline':
-      return `On the plot line “${lineTitle(target.id, book)}”`;
+      return `On the storyline “${lineTitle(target.id, book)}”`;
   }
 }
 
