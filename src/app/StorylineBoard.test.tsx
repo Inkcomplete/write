@@ -95,7 +95,7 @@ describe('the storyline board', () => {
     await waitFor(() => expect(field).toHaveFocus());
     await user.type(field, 'Leaves home{Enter}');
     await screen.findByRole('article', { name: 'Leaves home' });
-    expect(status()).toHaveTextContent('Added the happening “Leaves home” to Mira in “Opening”.');
+    await waitFor(() => expect(status()).toHaveTextContent('Added the happening “Leaves home” to Mira in “Opening”.'));
     // The field stays for the next one; Escape closes it.
     expect(field).toHaveFocus();
     await user.keyboard('{Escape}');
@@ -284,6 +284,21 @@ describe('the storyline board', () => {
     expect(within(board()).getAllByRole('rowheader').map((h) => h.querySelector('.sl-head-name')?.textContent)).toEqual(['Debt']);
     // The old grid is left as it was.
     expect((await store.loadManifest(pid)).cells).toEqual({ [`${low}:${debt}`]: 'Owes Kell.\nAll of it.' });
+  });
+
+  it('a carry-over that fails says so, offers no Add buttons, and is tried again after a reload', async () => {
+    const debt = (await store.addPlotLine(pid, 'Debt')).id;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const carry = vi.spyOn(store, 'carryOverPlotGrid').mockRejectedValueOnce(new Error('disk full'));
+    await open();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not bring the old plot grid onto the board on this device. Reload the page to try again.');
+    // Adding anything now would stop the old grid from ever being carried over.
+    expect(screen.queryByRole('button', { name: 'Add column' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add storyline' })).toBeNull();
+    carry.mockRestore();
+    await reload();
+    expect(await screen.findByRole('button', { name: 'Options for the storyline “Debt”' })).toBeVisible();
+    expect(plot().storylines.map((x) => x.id)).toEqual([debt]);
   });
 
   it('shows a waiting happening, says what is missing, and puts it on the board', async () => {

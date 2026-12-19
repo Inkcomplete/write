@@ -209,13 +209,22 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
   useDismissOutside(menu, closeMenu);
 
   // The old plot grid becomes the board the first time Plotris opens with it (spec "Carrying the old grid over").
+  // Until it has, nothing can be added: a board with anything on it is never carried over.
   const carried = useRef(false);
+  const [carryFailed, setCarryFailed] = useState(false);
   const hasLines = manifest.plotLines.length > 0;
+  const awaitingCarry = hasLines && !plot.exists;
   useEffect(() => {
     if (loaded !== 'ready' || plot.exists || !hasLines || carried.current) return;
     carried.current = true;
-    void usePlot.getState().carryOver();
-  }, [loaded, plot.exists, hasLines]);
+    void usePlot
+      .getState()
+      .carryOver()
+      .then(() => {
+        const now = usePlot.getState();
+        if (now.projectId === projectId && now.loaded === 'ready' && !now.plot.exists) setCarryFailed(true);
+      });
+  }, [loaded, plot.exists, hasLines, projectId]);
 
   // Focus to restore once the board has redrawn.
   const pendingFocus = useRef<string | null>(null);
@@ -572,14 +581,16 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
         <h2>
           <ModuleName module="plot" nameProps={plotris.nameProps} />
         </h2>
-        <div className="plot-tools">
-          <button type="button" className="btn-primary" data-add-column="" onClick={() => void addColumn()}>
-            Add column
-          </button>
-          <button type="button" className="btn-primary" data-add-storyline="" onClick={() => void addStoryline()}>
-            Add storyline
-          </button>
-        </div>
+        {!awaitingCarry && (
+          <div className="plot-tools">
+            <button type="button" className="btn-primary" data-add-column="" onClick={() => void addColumn()}>
+              Add column
+            </button>
+            <button type="button" className="btn-primary" data-add-storyline="" onClick={() => void addStoryline()}>
+              Add storyline
+            </button>
+          </div>
+        )}
       </div>
       <p className="plot-hint">{BOARD_HINT}</p>
       <div className="sl-said">
@@ -604,6 +615,11 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
           {alert}
         </p>
       )}
+      {carryFailed && awaitingCarry && (
+        <p role="alert" className="plot-note-error">
+          Could not bring the old plot grid onto the board on this device. Reload the page to try again.
+        </p>
+      )}
       {loaded === 'failed' && (
         <p role="alert" className="plot-note-error">
           Could not read the storyline board on this device. Reload the page to try again.
@@ -618,7 +634,7 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
           {plot.unreadable > 0 ? `${plural(plot.unreadable, 'part')} of this board could not be read and ${plot.unreadable === 1 ? 'is' : 'are'} not shown.` : ''}
         </p>
       )}
-      {loaded === 'ready' && emptyBoard && !(hasLines && !plot.exists) && (
+      {loaded === 'ready' && emptyBoard && !awaitingCarry && (
         <>
           <p className="dry-line">{EMPTY_DRY}</p>
           <p className="plot-empty">{EMPTY_DO}</p>
