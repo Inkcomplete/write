@@ -6,6 +6,11 @@ import type { BookShape } from '../notes/place';
 import type { NoteTarget } from '../notes/types';
 import type { BinderNode } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
+import { buildPlot } from '../plot/model';
+import { carriedHappeningId } from '../plot/carryOver';
+import { newColumn, newHappening, newStoryline, serializePlotRecord } from '../plot/records';
+import type { PlotRecord } from '../plot/types';
+import { columnPath, happeningPath, storylinePath } from '../project/paths';
 
 const row = (id: string, title: string, page: 'text' | 'note' = 'text', labels: string[] = []): SceneIndexEntry => ({
   id,
@@ -130,7 +135,7 @@ describe('groupNotes: book order (D13, F13)', () => {
       '2:Chapter 1 · Arrival=landing',
       '2:Chapter 2 · The Storm=chapter2,squall',
       '3:Section 2.2 · Rain=section,ferryWhole,ferryEarly,ferryLate',
-      '2:Plotris · plot grid=line,cell',
+      '2:Plotris · storylines=line,cell',
       '2:Sideworld · story bible=mara,quay',
       '2:Sketchpads=page:idea1,page:idea2',
       '2:No longer in the book=trashedScene,removedLine',
@@ -308,5 +313,45 @@ describe('a note whose target has gone keeps its quote in its line (final review
     );
     expect(lines.get('wholeGone')).toBe('On 4 Old scene');
     expect(lines.get('wordsGone')).toBe('On “the old lamp” in 4 Old scene');
+  });
+});
+
+describe('groupNotes with a storyline board', () => {
+  const at = new Date(Date.UTC(2026, 11, 19, 10));
+  const S = 'debtline0001';
+  const T = 'tovline00001';
+  const C = 'c00000000001';
+  const H = 'happ00000001';
+  const carried = carriedHappeningId('ferry', S);
+  const rec = (r: PlotRecord) => ({
+    path: r.kind === 'column' ? columnPath(r.value.id) : r.kind === 'storyline' ? storylinePath(r.value.id) : happeningPath(r.value.id),
+    text: serializePlotRecord(r),
+  });
+  const plot = buildPlot([
+    rec({ kind: 'column', value: newColumn(C, 'One', 1, at) }),
+    rec({ kind: 'storyline', value: newStoryline(S, 'Debt', 'teal', 1, at) }),
+    rec({ kind: 'storyline', value: newStoryline(T, 'Tov', 'amber', 2, at) }),
+    rec({ kind: 'happening', value: newHappening(H, { title: 'Signs', text: '', column: C, rank: 1, storylines: [S, T] }, at) }),
+    rec({ kind: 'happening', value: newHappening(carried, { title: 'Ferry', text: '', column: C, rank: 2, storylines: [S] }, at) }),
+  ]);
+  const boardBook: BookShape = { ...book, plotLines: [], plot };
+  const board = [
+    note('onLine', { kind: 'plotline', id: S }),
+    note('onHappening', { kind: 'plotline', id: S, happening: H }),
+    note('onOldCell', { kind: 'cell', scene: 'ferry', line: S }),
+    note('onTov', { kind: 'plotline', id: T }),
+    note('onGone', { kind: 'plotline', id: S, happening: 'gone00000001' }, { on: 'Old happening' }),
+  ];
+
+  it('each storyline’s notes, then its row’s happenings; a happening gone is no longer in the book', () => {
+    expect(outline(groupNotes(board, [], boardBook, f())).filter((g) => !g.includes('Sketchpads'))).toEqual(['2:Plotris · storylines=onLine,onHappening,onOldCell,onTov', '2:No longer in the book=onGone']);
+  });
+
+  it('a happening’s notes are its own: the storyline’s filter does not take them, the happening’s takes the old cell’s too', () => {
+    expect(allIds(groupNotes(board, [], boardBook, f({ target: `plotline:${S}` })))).toEqual(['onLine']);
+    expect(allIds(groupNotes(board, [], boardBook, f({ target: `happening:${H}` })))).toEqual(['onHappening']);
+    expect(allIds(groupNotes(board, [], boardBook, f({ target: `happening:${carried}` })))).toEqual(['onOldCell']);
+    expect(allIds(groupNotes(board, [], boardBook, f({ target: `cell:ferry:${S}` })))).toEqual(['onOldCell']);
+    expect(filterTarget(`happening:${H}`)).toEqual({ kind: 'plotline', id: '', happening: H });
   });
 });

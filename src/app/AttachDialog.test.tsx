@@ -1,5 +1,5 @@
 // `Attach to…` (Task 9b): every note in the margin and in Procrastinote can be moved onto a scene or
-// note page, a chapter or section, a story bible entry, a plot line, a plot grid cell, or made loose.
+// note page, a chapter or section, a story bible entry, a storyline, a happening, or made loose.
 // Each move is one new `attach` file under notes/; nothing else in the book changes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
@@ -24,6 +24,7 @@ let ideas: string;
 let mara: string;
 let keep: string;
 let debt: string;
+let signs: string;
 
 const BODY = 'The lamp was dark.\n\nShe counted the boats.';
 
@@ -45,7 +46,9 @@ beforeEach(async () => {
   ideas = (await store.createScene(pid, null, 'Ideas', 'note')).id;
   mara = (await store.createBibleEntry(pid, 'character', 'Mara')).id;
   keep = (await store.createBibleEntry(pid, 'place', 'The Keep')).id;
-  debt = (await store.addPlotLine(pid, 'Debt')).id;
+  const opening = await store.addPlotColumn(pid, { name: 'Opening' });
+  debt = await store.addStoryline(pid, { name: 'Debt' });
+  signs = await store.addHappening(pid, { columnId: opening, storylineId: debt, title: 'Signs' });
 });
 
 afterEach(async () => {
@@ -100,8 +103,8 @@ describe('the dialog', () => {
       'A scene or sketchpad',
       'A chapter or section',
       'A story bible entry',
-      'A plot line',
-      'A plot grid cell',
+      'A storyline',
+      'A happening',
       'Nothing: make it a loose note',
     ]);
     expect(within(kinds).getByRole('radio', { name: 'Nothing: make it a loose note' })).toBeChecked();
@@ -125,24 +128,19 @@ describe('the dialog', () => {
     const entry = within(dialog).getByRole('combobox', { name: 'Entry' });
     expect([...entry.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Characters', 'Places']);
     expect(within(entry).getAllByRole('option').map((o) => o.textContent)).toEqual(['Mara', 'The Keep']);
-    await user.click(within(kinds).getByRole('radio', { name: 'A plot line' }));
-    expect(within(within(dialog).getByRole('combobox', { name: 'Plot line' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Debt']);
-    await user.click(within(kinds).getByRole('radio', { name: 'A plot grid cell' }));
-    expect(within(dialog).getByRole('combobox', { name: 'Plot line' })).toBeVisible();
-    // The plot grid's rows: scenes, not note pages.
-    expect(within(within(dialog).getByRole('combobox', { name: 'Scene' })).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      '1.1.1 Landfall',
-      '1.2 Night ferry',
-    ]);
+    await user.click(within(kinds).getByRole('radio', { name: 'A storyline' }));
+    expect(within(within(dialog).getByRole('combobox', { name: 'Storyline' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Debt']);
+    await user.click(within(kinds).getByRole('radio', { name: 'A happening' }));
+    expect(within(within(dialog).getByRole('combobox', { name: 'Happening' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Signs · Opening']);
   });
 
   it('a kind the book has none of cannot be chosen', async () => {
-    await store.removePlotLine(pid, debt);
+    await store.removeStoryline(pid, debt);
     await noteOn('n1', null, 'Loose thought');
     await openNotes();
     const { dialog } = await attachDialog('Loose note');
-    expect(within(dialog).getByRole('radio', { name: 'A plot line' })).toBeDisabled();
-    expect(within(dialog).getByRole('radio', { name: 'A plot grid cell' })).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'A storyline' })).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'A happening' })).toBeDisabled();
     expect(within(dialog).getByRole('radio', { name: 'A scene or sketchpad' })).toBeEnabled();
   });
 
@@ -260,18 +258,16 @@ describe('attaching writes one attach file and nothing else', () => {
     expect((e.target as { anchor?: unknown }).anchor).toBeUndefined();
   });
 
-  it('onto a story bible entry, a plot line, a plot grid cell, and loose again', async () => {
+  it('onto a story bible entry, a storyline, a happening, and loose again', async () => {
     await noteOn('n1', { kind: 'scene', id: ferry }, 'Wandering note');
     await openNotes();
     let e = await attachTo(/^Note on /, 'A story bible entry', [['Entry', 'The Keep']]);
     expect(e).toMatchObject({ target: { kind: 'entry', id: keep }, on: 'The Keep' });
-    e = await attachTo(/^Note on /, 'A plot line', [['Plot line', 'Debt']]);
+    e = await attachTo(/^Note on /, 'A storyline', [['Storyline', 'Debt']]);
     expect(e).toMatchObject({ target: { kind: 'plotline', id: debt }, on: 'Debt' });
-    e = await attachTo(/^Note on /, 'A plot grid cell', [
-      ['Plot line', 'Debt'],
-      ['Scene', '1.2 Night ferry'],
-    ]);
-    expect(e).toMatchObject({ target: { kind: 'cell', scene: ferry, line: debt }, on: 'Debt, 1.2 Night ferry' });
+    e = await attachTo(/^Note on /, 'A happening', [['Happening', 'Signs · Opening']]);
+    // On the happening, apart from its storyline: an older build shows it on the storyline.
+    expect(e).toMatchObject({ target: { kind: 'plotline', id: debt, happening: signs }, on: 'Signs' });
     e = await attachTo(/^Note on /, 'Nothing: make it a loose note', []);
     expect(e).toMatchObject({ target: null, on: '' });
     expect(await screen.findByRole('article', { name: 'Loose note' })).toHaveTextContent('Wandering note');
@@ -322,7 +318,6 @@ describe('attachChoices', () => {
     await act(() => useProject.getState().trash(landfall));
     const c = attachChoices(bookShapeNow());
     expect(c.scenes.map((s) => s.id)).toEqual([ferry, ideas]);
-    expect(c.gridScenes.map((s) => s.id)).toEqual([ferry]);
     expect(c.entries.flatMap((g) => g.items.map((i) => i.id))).toEqual([mara, keep]);
   });
 });

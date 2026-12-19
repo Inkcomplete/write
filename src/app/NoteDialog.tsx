@@ -7,16 +7,16 @@ import { bookShapeNow } from './bookShape';
 import { describeTarget, onText } from '../notes/place';
 import { useNotes } from '../notes/useNotes';
 import type { NoteTarget, PostitColour } from '../notes/types';
+import { targetParam } from './router';
 
-/** The draft key of a new note on `target` (D21): one unsaved note per target. */
-function draftKeyOf(target: NoteTarget | null): string {
+/** The draft key of a new note on `target` (D21): one unsaved note per target (a happening's apart from its storyline's). */
+export function draftKeyOf(target: NoteTarget | null): string {
   if (!target) return 'new:loose';
-  if (target.kind === 'cell') return `new:cell:${target.scene}:${target.line}`;
-  return `new:${target.kind}:${target.id}`;
+  return `new:${targetParam(target)}`;
 }
 
 /**
- * The add-a-note dialog, for targets with no text of their own (folders, plot cells, plot lines,
+ * The add-a-note dialog, for targets with no text of their own (folders, storylines, happenings,
  * cards, binder rows) and loose notes. `on` is the target's name, stored with the note (D3); the
  * line under the heading is `line` when given (the target's `describeTarget`), else `On <on>`, and
  * `A loose note` for a loose one. Focus stays inside; when the dialog goes, focus goes back to
@@ -71,8 +71,8 @@ export function NoteDialog({
 }
 
 /**
- * The add-a-note dialog for a thing in the book (a binder row, story bible entry, plot line, plot
- * cell or corkboard card): its line is the target's `describeTarget`, and `on` its name as it is now.
+ * The add-a-note dialog for a thing in the book (a binder row, story bible entry, storyline,
+ * happening or corkboard card): its line is the target's `describeTarget`, and `on` its name as it is now.
  */
 export function NoteDialogOn({ target, onClose }: { target: NoteTarget; onClose(added: boolean): void }) {
   const [named] = useState(() => {

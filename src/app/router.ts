@@ -81,13 +81,15 @@ export interface NotesFilters {
   on: 'any' | 'scenes' | 'folders' | 'bible' | 'plot' | 'loose' | 'pages' | 'detached';
   label: string | null;
   q: string;
-  /** `<kind>:<id>` (a cell: `cell:<sceneId>:<plotLineId>`), from a target's `See its notes`. */
+  /** `<kind>:<id>` (a cell: `cell:<sceneId>:<plotLineId>`; a happening of the storyline board: `happening:<id>`), from a target's `See its notes`. */
   target: string | null;
 }
 
 const SHOWS: readonly NotesFilters['show'][] = ['open', 'resolved', 'trash', 'all'];
 const ONS: readonly NotesFilters['on'][] = ['any', 'scenes', 'folders', 'bible', 'plot', 'loose', 'pages', 'detached'];
-const TARGET_KINDS: readonly NoteTarget['kind'][] = ['scene', 'folder', 'entry', 'cell', 'plotline'];
+/** What the `target` filter can name: a note target's kind, or a happening of the storyline board. */
+export type TargetParamKind = NoteTarget['kind'] | 'happening';
+const TARGET_KINDS: readonly TargetParamKind[] = ['scene', 'folder', 'entry', 'cell', 'plotline', 'happening'];
 
 export const NO_NOTES_FILTERS: NotesFilters = { show: 'open', on: 'any', label: null, q: '', target: null };
 
@@ -126,16 +128,20 @@ export function notesFilters(query: URLSearchParams): NotesFilters {
   };
 }
 
-/** A note target as the `target` filter writes it. */
+/**
+ * A note target as the `target` filter writes it. A note on a happening (a plot line target that
+ * names the happening) is keyed by the happening, so it is never counted as its storyline's.
+ */
 export function targetParam(t: NoteTarget): string {
+  if (t.kind === 'plotline' && t.happening !== undefined) return `happening:${t.happening}`;
   return t.kind === 'cell' ? `cell:${t.scene}:${t.line}` : `${t.kind}:${t.id}`;
 }
 
 /** Reads `<kind>:<id>`, split on the first colon only, so a cell's id is `<sceneId>:<plotLineId>` (F41). */
-export function parseTargetParam(s: string): { kind: NoteTarget['kind']; id: string } | null {
+export function parseTargetParam(s: string): { kind: TargetParamKind; id: string } | null {
   const at = s.indexOf(':');
   if (at < 0) return null;
-  const kind = s.slice(0, at) as NoteTarget['kind'];
+  const kind = s.slice(0, at) as TargetParamKind;
   const id = s.slice(at + 1);
   return TARGET_KINDS.includes(kind) && id ? { kind, id } : null;
 }
@@ -147,8 +153,9 @@ export function rowHref(projectId: string, rowId: string): string {
 
 /**
  * Where a note's `Go to` leads: its scene or entry, with `?note=<id>` so the editor opens on it; a
- * chapter or section's row in the binder (`?row=`); a plot grid cell (`?cell=<scene>:<line>`) or a
- * plot line's header (`?line=<id>`) on the plot grid. A loose note has none.
+ * chapter or section's row in the binder (`?row=`); on the storyline board, an old plot grid cell
+ * (`?cell=<scene>:<line>`, the happening carried over from it), a storyline (`?line=<id>`) or a
+ * happening (`?happening=<id>`). A loose note has none.
  */
 export function noteTargetHref(projectId: string, note: Pick<Note, 'id' | 'target'>): string | null {
   const t = note.target;
@@ -157,6 +164,7 @@ export function noteTargetHref(projectId: string, note: Pick<Note, 'id' | 'targe
   if (t?.kind === 'entry') return `${bookHref(projectId, { bibleId: t.id })}${q}`;
   if (t?.kind === 'folder') return rowHref(projectId, t.id);
   if (t?.kind === 'cell') return `${bookHref(projectId, { view: 'plot' })}?${new URLSearchParams({ cell: `${t.scene}:${t.line}` }).toString()}`;
+  if (t?.kind === 'plotline' && t.happening !== undefined) return `${bookHref(projectId, { view: 'plot' })}?${new URLSearchParams({ happening: t.happening }).toString()}`;
   if (t?.kind === 'plotline') return `${bookHref(projectId, { view: 'plot' })}?${new URLSearchParams({ line: t.id }).toString()}`;
   return null;
 }

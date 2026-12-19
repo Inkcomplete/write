@@ -7,7 +7,9 @@ import type { BinderNode } from '../project/types';
 import { compareByTime, type Note } from '../notes/fold';
 import { clipQuote, describeTarget, placeOf, type BookShape, type Place } from '../notes/place';
 import type { NoteTarget } from '../notes/types';
-import { parseTargetParam, targetParam, type NotesFilters } from './router';
+import { parseTargetParam, type NotesFilters } from './router';
+import { noteKey } from './noteCounts';
+import { storylineRun } from '../plot/model';
 
 export interface NoteItem {
   type: 'note';
@@ -114,11 +116,15 @@ const byPlace = (a: NoteItem, b: NoteItem): number => {
 
 /**
  * The page's groups, in book order (D13, F13): `Loose notes`; `No chapter` and each top-level folder
- * as the corkboard has them (sections at level 3); `Plotris · plot grid`; `Sideworld · story bible`;
+ * as the corkboard has them (sections at level 3); `Plotris · storylines` (or the old `Plotris · plot
+ * grid` for a book without a board); `Sideworld · story bible`;
  * `Note pages`; `No longer in the book`. Empty groups are left out.
  */
 export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f: NotesFilters): NotesGroup[] {
   const pageIds = notePageIds(book.index);
+  const plot = book.plot ?? null;
+  // The target filter as a key (an old cell's names the happening carried over from it, once there is a board).
+  const wantTarget = f.target === null ? null : ((t) => (t ? noteKey(t, plot) : f.target))(filterTarget(f.target));
   const want = (n: Note) => {
     if (f.show === 'trash') return n.trashed;
     if (n.trashed) return false;
@@ -148,7 +154,7 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
     }
     if (f.on !== 'any' && f.on !== category) continue;
     if (f.label !== null && !labelsOfTarget(t, book).has(f.label)) continue;
-    if (f.target !== null && (t === null || targetParam(t) !== f.target)) continue;
+    if (wantTarget !== null && (t === null || noteKey(t, plot) !== wantTarget)) continue;
     if (!matchesSearch(note, line, f.q)) continue;
     listed.push({ type: 'note', note, line, place, category });
   }
@@ -156,8 +162,7 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
   const onTarget = new Map<string, NoteItem[]>();
   for (const item of listed) {
     if (item.category === 'loose' || item.category === 'detached') continue;
-    const t = item.note.target!;
-    const key = t.kind === 'cell' ? `cell:${t.scene}:${t.line}` : `${t.kind}:${t.id}`;
+    const key = noteKey(item.note.target!, plot);
     onTarget.set(key, [...(onTarget.get(key) ?? []), strip(item)]);
   }
   const notesOn = (key: string) => (onTarget.get(key) ?? []).sort(byPlace);
@@ -201,9 +206,21 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
   const order = new Map<string, number>();
   const walk = (nodes: BinderNode[]) => nodes.forEach((n) => (n.type === 'scene' ? order.set(n.id, order.size) : walk(n.children)));
   walk(book.binder);
-  push({
+  // The storyline board: each storyline's own notes, then those of the happenings in its row, left to right.
+  if (plot?.exists) push({
     id: 'plot',
-    heading: 'Plotris · plot grid',
+    heading: 'Plotris · storylines',
+    level: 2,
+    items: plot.storylines.flatMap((s) => [
+      ...notesOn(`plotline:${s.id}`),
+      ...storylineRun(plot, s.id)
+        .filter((h) => h.home === s.id)
+        .flatMap((h) => notesOn(`happening:${h.id}`)),
+    ]),
+  });
+  else push({
+    id: 'plot',
+    heading: 'Plotris · storylines',
     level: 2,
     items: book.plotLines.flatMap((l) => {
       const cells = listed
@@ -264,10 +281,11 @@ export function notesSummary(notes: Note[], book: BookShape): { open: number; re
   };
 }
 
-/** The note target a `target` filter names, for its line; null when it names nothing. */
+/** The note target a `target` filter names, for its line; null when it names nothing. A happening's is a plot line target that names it. */
 export function filterTarget(param: string): NoteTarget | null {
   const t = parseTargetParam(param);
   if (!t) return null;
+  if (t.kind === 'happening') return { kind: 'plotline', id: '', happening: t.id };
   if (t.kind !== 'cell') return { kind: t.kind, id: t.id } as NoteTarget;
   const cut = t.id.indexOf(':');
   return cut < 0 ? null : { kind: 'cell', scene: t.id.slice(0, cut), line: t.id.slice(cut + 1) };
