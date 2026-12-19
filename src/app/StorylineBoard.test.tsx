@@ -185,6 +185,22 @@ describe('the storyline board', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Options for the happening “Leaves home”' })).toHaveFocus());
   });
 
+  it('a move or a link that changes nothing says so, not that it was done', async () => {
+    const s = await seed();
+    const scene = await addScene(store, pid, null, 'Night ferry');
+    await store.linkHappeningScene(pid, s.leaves, scene);
+    const user = userEvent.setup();
+    await open();
+    await user.click(await screen.findByRole('button', { name: 'Options for the happening “Leaves home”' }));
+    await user.click(screen.getByRole('button', { name: 'Move…' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Move “Leaves home”' })).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(status()).toHaveTextContent('“Leaves home” is already there.'));
+    await user.click(await screen.findByRole('button', { name: 'Options for the happening “Leaves home”' }));
+    await user.click(screen.getByRole('button', { name: 'Link another scene…' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Link “Leaves home” to a scene' })).getByRole('button', { name: 'Link' }));
+    await waitFor(() => expect(status()).toHaveTextContent(/^“Leaves home” is already linked to the scene .*Night ferry\.$/));
+  });
+
   it('joins and parts storylines: Storylines…, Merge with…, Split apart', async () => {
     const s = await seed();
     const user = userEvent.setup();

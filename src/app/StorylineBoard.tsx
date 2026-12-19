@@ -402,7 +402,8 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
     const title = plot.happenings.get(id)?.title ?? plot.waiting.find((w) => w.id === id)?.title ?? '';
     await run(
       (st, p) => st.moveHappening(p, id, to),
-      () => {
+      (moved) => {
+        if (!moved) return `“${title}” is already there.`;
         const h = usePlot.getState().plot.happenings.get(id);
         if (!h) return null;
         const cell = cellOf(usePlot.getState().plot, h.home, h.columnId);
@@ -934,7 +935,9 @@ export default function StorylineBoard({ projectId, manifest, index }: { project
           onLink={(sceneId) => {
             setDialog(null);
             focusAfter(`[data-hap-menu="${dialog.id}"]`);
-            void run((st, p) => st.linkHappeningScene(p, dialog.id, sceneId), () => `Linked “${dialogHappening.title}” to the scene ${scenes.find((s) => s.id === sceneId)?.name ?? ''}.`);
+            const named = scenes.find((s) => s.id === sceneId)?.name ?? '';
+            if (dialogHappening.sceneId === sceneId) say(`“${dialogHappening.title}” is already linked to the scene ${named}.`);
+            else void run((st, p) => st.linkHappeningScene(p, dialog.id, sceneId), () => `Linked “${dialogHappening.title}” to the scene ${named}.`);
           }}
         />
       )}
