@@ -224,5 +224,29 @@ describe('the storyline board and a device on the build before it', () => {
       expect([...stored.keys()]).toEqual(ALL);
       for (const path of ALL) expect(stored.get(path)!.text, path).toBe((await A.db.files.get([m.id, path]))!.text);
     });
+
+    if (refusesPlot)
+      it(`known limit, over ${name}: once the board is in the storage, every pass of an older tab of this device fails, and the book's project.json waits for this build`, async () => {
+        const connect = storage();
+        const A = await newStore();
+        const m = await A.createProject('The Salt Road', 'novel');
+        await A.createScene(m.id, null, 'One');
+        const today = await connect();
+        const { ref } = await linkProject(A, today, m.id);
+        await writeBoard(A, m.id);
+        expect(await syncOnce(A, today, m.id)).toMatchObject({ outcome: 'ok' });
+        const ALL = await localPlot(A, m.id);
+        expect([...(await plotFiles(connect, ref)).keys()]).toEqual(ALL);
+        // The older tab (same database) adds a scene; its passes never finish.
+        const s2 = await A.createScene(m.id, null, 'Two');
+        const old = await connect(OLD_FOLDERS);
+        for (let i = 0; i < 3; i++) expect(await before.syncOnce(A, old, m.id).then((r) => r.outcome, (e: Error) => e.message)).toMatch(/^Invalid path: "plot\//);
+        expect((await today.read(ref, 'project.json')).text).not.toContain(s2.id);
+        expect(await localPlot(A, m.id)).toEqual(ALL);
+        // This build's tab (after a reload) sends it.
+        expect(await syncOnce(A, today, m.id)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+        expect((await today.read(ref, 'project.json')).text).toContain(s2.id);
+        expect([...(await plotFiles(connect, ref)).keys()]).toEqual(ALL);
+      });
   }
 });
