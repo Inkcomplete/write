@@ -208,6 +208,10 @@ describe('the storyline board through sync', () => {
     await t.A.store.editHappening(t.id, t.h, { title: 'Leaves home at last' });
     await t.sync(t.A);
     expect(files.get(path)!.text).toBe(long);
+    // A device whose copy is clean keeps its own readable copy too.
+    await t.sync(t.B);
+    expect(files.get(path)!.text).toBe(long);
+    expect((await plotOf(t.B.store, t.id)).happenings.get(t.h)?.text).toBe('At dawn.');
   });
 
   it('two devices carrying the same old grid over apart have nothing to resolve', async () => {
